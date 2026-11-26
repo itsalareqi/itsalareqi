@@ -2325,3 +2325,87 @@ button:active,
   font-size: 13px;
   font-weight: 800;
 }
+
+
+/* ==========================================================================
+   True Text-Only Scaling Engine (100% -> 500%) Across All Text Elements
+   ========================================================================== */
+:root {
+  --text-mult: 1;
+}
+
+.msg-bubble,
+.msg-ai,
+.msg-ai p,
+.msg-ai li,
+.msg-ai h4,
+.body-text,
+.card-title,
+.app-title,
+.hero-region,
+.hero-condition,
+.hero-eyebrow,
+.metric-label,
+.metric-value,
+.sub-label,
+.badge,
+.section-mini-title,
+.advice-list,
+.advice-list li,
+.alert-item-title,
+.alert-item-desc,
+.form-label,
+.form-control,
+.custom-picker-btn,
+.custom-picker-btn span,
+.option-choice-row,
+.option-choice-row span,
+#chatTextInput,
+.quick-chip,
+.nav-label,
+.btn,
+.btn span,
+.voice-status-title,
+.voice-transcript-box,
+.onboarding-title,
+.onboarding-desc,
+.splash-title,
+.splash-subtitle {
+  font-size: calc(var(--base-fs, 14px) * var(--text-mult, 1)) !important;
+  line-height: 1.65 !important;
+}
+
+.app-title { --base-fs: 15px; }
+.card-title { --base-fs: 15.5px; }
+.body-text, .msg-bubble, .msg-ai, .msg-ai p, .msg-ai li, .advice-list li, .alert-item-desc, #chatTextInput, .form-control { --base-fs: 14.5px; }
+.msg-ai h4, .alert-item-title, .section-mini-title { --base-fs: 15.5px; }
+.sub-label, .badge, .metric-label, .quick-chip, .nav-label, .hero-eyebrow { --base-fs: 12.5px; }
+.metric-value { --base-fs: 18px; }
+.hero-region { --base-fs: 17px; }
+.hero-condition { --base-fs: 13px; }
+.btn, .btn span, .form-label, .custom-picker-btn, .custom-picker-btn span, .option-choice-row, .option-choice-row span { --base-fs: 14px; }
+.voice-status-title, .onboarding-title, .splash-title { --base-fs: 16.5px; }
+.voice-transcript-box, .onboarding-desc, .splash-subtitle { --base-fs: 15px; }
+
+/* Ensure chat bubbles and cards expand comfortably without clipping large text */
+.msg-bubble {
+  max-width: 92% !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+.card,
+.empty-state-card,
+.log-entry-card,
+.alert-item,
+.recommendations-box {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+.chat-messages {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}

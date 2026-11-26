@@ -2450,19 +2450,21 @@
 
   function getSavedFontPx() {
     const raw = Number(localStorage.getItem(STORAGE_KEYS.FONT_PX));
-    if (!Number.isNaN(raw) && raw >= 11 && raw <= 67.5) {
+    if (!Number.isNaN(raw) && raw >= 10.8 && raw <= 67.5) {
       return raw;
     }
     return 13.5;
   }
 
   function applyFontScalePx(pxVal) {
-    const clamped = Math.min(67.5, Math.max(11, Number(pxVal) || 13.5));
+    const clamped = Math.min(67.5, Math.max(10.8, Number(pxVal) || 13.5));
+    const mult = Math.min(5, Math.max(0.8, clamped / 13.5));
     document.documentElement.style.setProperty('--app-font-scale', `${clamped}px`);
+    document.documentElement.style.setProperty('--text-mult', String(mult));
     try {
       localStorage.setItem(STORAGE_KEYS.FONT_PX, String(clamped));
     } catch (_) {}
-    const pct = Math.min(500, Math.round((clamped / 13.5) * 100));
+    const pct = Math.min(500, Math.round(mult * 100));
     const badge = document.getElementById('fontScaleBadge');
     if (badge) badge.textContent = `${pct}%`;
   }
