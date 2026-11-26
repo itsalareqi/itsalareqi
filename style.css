@@ -75,14 +75,32 @@ body {
 .app-shell {
   position: relative;
   width: 100%;
-  max-width: 480px;
+  max-width: 100%;
   min-height: 100dvh;
   margin: 0 auto;
   background-color: var(--bg-canvas);
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 0 40px rgba(15, 30, 38, 0.08);
+}
+
+@media (min-width: 768px) {
+  .screen-body,
+  .chat-messages,
+  .chat-dock,
+  .hero-backdrop > * {
+    max-width: 960px;
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .bottom-nav {
+    max-width: 100%;
+  }
+  .bottom-nav-inner {
+    max-width: 960px;
+    margin: 0 auto;
+  }
 }
 
 /* ==========================================================================
@@ -93,7 +111,7 @@ body {
   inset: 0;
   margin: 0 auto;
   width: 100%;
-  max-width: 480px;
+  max-width: 100%;
   height: 100dvh;
   z-index: 200;
   background-color: var(--navy-primary);
@@ -198,7 +216,7 @@ body {
   inset: 0;
   margin: 0 auto;
   width: 100%;
-  max-width: 480px;
+  max-width: 100%;
   height: 100dvh;
   z-index: 150;
   background-color: var(--bg-card);
@@ -1630,7 +1648,7 @@ button:active,
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
-  max-width: 480px;
+  max-width: 100%;
   z-index: 45;
   background-color: var(--bg-card);
   border-top: 1px solid var(--border-card);
@@ -1721,7 +1739,7 @@ button:active,
   left: 50%;
   transform: translate(-50%, 100%);
   width: 100%;
-  max-width: 480px;
+  max-width: 680px;
   max-height: 90dvh;
   z-index: 70;
   background-color: var(--bg-card);

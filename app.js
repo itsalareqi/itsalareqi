@@ -1,5 +1,5 @@
 /* ==========================================================================
-   المستشار الزراعي الذكي — Yemen Open-Field Tomato & Potato PWA Logic
+   صديق المزارع الذكي — Yemen Open-Field Tomato & Potato PWA Logic
    100% In-App Custom Date Picker (Past & Today Only), Custom Option Sheets,
    Strict Crop-First Guard for Agricultural Log, Zero Browser Popups
    ========================================================================== */
@@ -548,7 +548,7 @@
     }
 
     const reportText = [
-      'استشارة زراعية — المستشار الزراعي الذكي (اليمن)',
+      'استشارة زراعية — صديق المزارع الذكي (اليمن)',
       `الموضوع: ${subjectTitle}`,
       `المنطقة: ${locText}`,
       `المحصول: ${cropText}`,
@@ -560,7 +560,7 @@
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'استشارة زراعية - المستشار الزراعي الذكي',
+          title: 'استشارة زراعية - صديق المزارع الذكي',
           text: reportText
         });
         return;
@@ -1485,7 +1485,14 @@
 
     list.appendChild(div);
     if (shouldScroll) {
-      list.scrollTop = list.scrollHeight;
+      if (msg.role === 'ai') {
+        requestAnimationFrame(() => {
+          const topPos = Math.max(0, div.offsetTop - list.offsetTop - 10);
+          list.scrollTo({ top: topPos, behavior: 'smooth' });
+        });
+      } else {
+        list.scrollTop = list.scrollHeight;
+      }
     }
     return div;
   }
@@ -2402,10 +2409,10 @@
       openSheet('fontSizeSheet');
     });
     document.getElementById('fontIncreaseBtn').addEventListener('click', () => {
-      applyFontScalePx(getSavedFontPx() + 1);
+      applyFontScalePx(getSavedFontPx() + 3.375);
     });
     document.getElementById('fontDecreaseBtn').addEventListener('click', () => {
-      applyFontScalePx(getSavedFontPx() - 1);
+      applyFontScalePx(getSavedFontPx() - 3.375);
     });
     document.getElementById('fontResetBtn').addEventListener('click', () => {
       applyFontScalePx(13.5);
@@ -2443,19 +2450,19 @@
 
   function getSavedFontPx() {
     const raw = Number(localStorage.getItem(STORAGE_KEYS.FONT_PX));
-    if (!Number.isNaN(raw) && raw >= 11 && raw <= 22) {
+    if (!Number.isNaN(raw) && raw >= 11 && raw <= 67.5) {
       return raw;
     }
     return 13.5;
   }
 
   function applyFontScalePx(pxVal) {
-    const clamped = Math.min(22, Math.max(11, Number(pxVal) || 13.5));
+    const clamped = Math.min(67.5, Math.max(11, Number(pxVal) || 13.5));
     document.documentElement.style.setProperty('--app-font-scale', `${clamped}px`);
     try {
       localStorage.setItem(STORAGE_KEYS.FONT_PX, String(clamped));
     } catch (_) {}
-    const pct = Math.round((clamped / 13.5) * 100);
+    const pct = Math.min(500, Math.round((clamped / 13.5) * 100));
     const badge = document.getElementById('fontScaleBadge');
     if (badge) badge.textContent = `${pct}%`;
   }
