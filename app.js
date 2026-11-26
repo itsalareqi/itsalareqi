@@ -1480,6 +1480,30 @@
         actionsRow.appendChild(audioBtn);
         actionsRow.appendChild(shareBtn);
         div.appendChild(actionsRow);
+
+        const followUpRow = document.createElement('div');
+        followUpRow.className = 'msg-followup-row';
+        const followUpOptions = [
+          { label: 'اشرح لي أكثر', prompt: 'اشرح لي هذا الموضوع بشكل أكثر تفصيلاً ووضوحاً.' },
+          { label: 'علمني أكثر عن الوقاية', prompt: 'علمني أكثر عن طرق الوقاية والاحتياطات الحقلية لهذه الحالة.' },
+          { label: 'تفاصيل العلاج والأمان', prompt: 'فصّل لي العلاج والمواد الفعالة وفترة الأمان وتنبيهات الخلط.' }
+        ];
+        followUpOptions.forEach((opt) => {
+          const fBtn = document.createElement('button');
+          fBtn.type = 'button';
+          fBtn.className = 'msg-followup-btn';
+          fBtn.textContent = opt.label;
+          fBtn.addEventListener('click', () => {
+            const inp = document.getElementById('chatTextInput');
+            if (inp) {
+              inp.value = opt.prompt;
+              detectYemeniTerms(inp.value);
+              document.getElementById('chatInputForm').dispatchEvent(new Event('submit'));
+            }
+          });
+          followUpRow.appendChild(fBtn);
+        });
+        div.appendChild(followUpRow);
       }
     }
 

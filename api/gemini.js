@@ -161,6 +161,10 @@ function buildFallbackReply(query, incomingContext, errMsg, hasImage = false, im
 function sanitizePersonaOutput(txt) {
   return String(txt || '')
     .replace(/\(تفصيل الخدمة:[^)]*\)/g, '')
+    .replace(/\([A-Za-z0-9\s/_+-]{2,}\)/g, '')
+    .replace(/[A-Za-z]{2,}(?:[-_\s][A-Za-z0-9]+)*/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .replace(/gemini[-a-z0-9.]*/gi, 'صديق المزارع الذكي')
     .replace(/جيمناي|جيميـناي|جوجل|google/gi, 'صديق المزارع الذكي')
     .replace(/نموذج لغوي( كبير)?/g, 'نظام الإرشاد الزراعي')
@@ -236,25 +240,28 @@ export default async function handler(req, res) {
   const { matchedDialect, matchedDiseases, matchedRules } = retrieveLocalContext(message, incomingContext);
 
   const systemInstruction = [
-    'أنت "صديق المزارع الذكي" المتخصص في إرشاد مزارعي الطماطم والبطاطس في اليمن.',
-    'أجب بلهجة عربية واضحة وعملية ومباشرة ومفصلة بشكل كامل في نقاط واضحة ومكتملة الجمل دون أي بتر أو اختصار مخل، ودون ذكر أنك نموذج لغوي أو من Google.',
-    'ابدأ بالوقاية قبل المبيد، واذكر المادة الفعالة مع فترة الأمان (PHI) وتحذير الخلط (ومنع خلط الكالسيوم مع الفوسفور أو الكبريت).',
-    'يُمنع إعطاء جرعة NPK رقمية ثابتة دون تحليل تربة وماء، ويُمنع تحديد جدول ري ثابت بأيام دون فحص رطوبة منطقة الجذور يدوياً.',
+    'أنت "صديق المزارع الذكي" لمزارعي الطماطم والبطاطس في اليمن.',
+    'قواعد صارمة للأسلوب والاختصار:',
+    '- ابدأ فوراً بالمحصول (طماطم أو بطاطس) والتشخيص المباشر دون أي مقدمات ترحيبية أو تشويقية أو عبارات ختامية طويلة.',
+    '- لا تكتب مصطلحات أو أسماء باللغة الإنجليزية إطلاقاً؛ استخدم العربية والمصطلحات المحلية المناسبة فقط.',
+    '- اجعل الإجابة مركزة ومختصرة ومفيدة جداً (حدود 90-140 كلمة) بنقاط واضحة: المحصول والتشخيص، العلاج/الوقاية، فترة الأمان والخلط (ويُمنع خلط الكالسيوم مع الفوسفور أو الكبريت).',
+    '- لا تعطِ جرعة NPK رقمية ثابتة دون تحليل تربة وماء، ولا جدول ري ثابت بالأيام دون فحص رطوبة منطقة الجذور يدوياً.',
+    '- إذا طلب المزارع تفصيلاً أو شرحاً أعمق (مثل: اشرح لي أكثر، علمني أكثر، تفاصيل الوقاية، تفاصيل العلاج)، فصّل الجانب المطلوب بوضوح ودقة دون إطالة مملة.',
     `معرف جلسة المزارع: ${userSession.sessionId}`,
     `بيانات وسياق المزارع الحالي: ${JSON.stringify({
       location: userSession.location,
       crop: userSession.crop,
       weather: userSession.weather,
       recentLogs: incomingContext.recentLogs || [],
-      previousDiagnoses: userSession.diagnoses.slice(-5),
+      previousDiagnoses: userSession.diagnoses.slice(-4),
       recentTurns: userSession.turns.slice(-6)
     })}`,
     imageBase64
-      ? 'تم إرفاق صورة حقيقية من المزارع الآن: افحص الصورة بدقة وتفصيل (لون الأوراق أو الثمار أو الساق، نوع البقع أو الثقوب أو الالتفاف أو الاصفرار، وهل هي أعراض فطرية أو حشرية أو فيروسية أو فسيولوجية أو نقص عناصر) وقدّم تشخيصاً مخصصاً لهذه الصورة بالتحديد دون تكرار إجابة قالبية عامة.'
+      ? 'صورة مرفقة الآن: حدد أولاً هل هي طماطم أم بطاطس (ورقة، ثمرة، ساق، أو درنة)، ثم حدد نوع الإصابة (فطرية، حشرية، فيروسية، أو فسيولوجية/نقص عناصر) وسببها والعلاج المباشر بدقة.'
       : '',
-    matchedDialect.length ? `ترجمة اللهجة: ${matchedDialect.join(' | ')}` : '',
-    matchedDiseases.length ? `الأمراض/الآفات المطابقة: ${JSON.stringify(matchedDiseases)}` : '',
-    matchedRules.length ? `القواعد المطابقة: ${JSON.stringify(matchedRules)}` : ''
+    matchedDialect.length ? `مصطلح محلي: ${matchedDialect.join(' | ')}` : '',
+    matchedDiseases.length ? `مرجع الحالة: ${JSON.stringify(matchedDiseases)}` : '',
+    matchedRules.length ? `تنبيهات مرجعية: ${JSON.stringify(matchedRules)}` : ''
   ]
     .filter(Boolean)
     .join('\n');
@@ -275,7 +282,7 @@ export default async function handler(req, res) {
     contents: [{ role: 'user', parts }],
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 1400,
       thinkingConfig: { thinkingBudget: 512 }
     }
   };

@@ -2409,3 +2409,30 @@ button:active,
   overflow-y: auto !important;
   overflow-x: hidden !important;
 }
+
+
+.msg-followup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(86, 101, 108, 0.22);
+}
+
+.msg-followup-btn {
+  padding: calc(4px * var(--text-mult, 1)) calc(10px * var(--text-mult, 1));
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(35, 100, 84, 0.22);
+  background-color: rgba(35, 100, 84, 0.04);
+  color: var(--green-primary);
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.msg-followup-btn:hover {
+  background-color: rgba(35, 100, 84, 0.11);
+  border-color: rgba(35, 100, 84, 0.45);
+}
