@@ -1,0 +1,2480 @@
+/* ==========================================================================
+   المستشار الزراعي الذكي — Yemen Open-Field Tomato & Potato PWA Logic
+   100% In-App Custom Date Picker (Past & Today Only), Custom Option Sheets,
+   Strict Crop-First Guard for Agricultural Log, Zero Browser Popups
+   ========================================================================== */
+
+(() => {
+  'use strict';
+
+  // --------------------------------------------------------------------------
+  // 1. Storage Keys & Yemeni Governorates Reference Data
+  // --------------------------------------------------------------------------
+  const STORAGE_KEYS = {
+    ONBOARDING_DONE: 'yemen_agri_onboarding_v5',
+    LOCATION: 'yemen_agri_location_v5',
+    WEATHER: 'yemen_agri_weather_v5',
+    CROP: 'yemen_agri_crop_v5',
+    LOGS: 'yemen_agri_logs_v5',
+    CHAT: 'yemen_agri_chat_v5',
+    FONT_PX: 'yemen_agri_font_px_v1',
+    SESSION_ID: 'yemen_agri_session_id_v1'
+  };
+
+  const YEMEN_GOVERNORATES = [
+    { id: 'sanaa', name: 'صنعاء', zone: 'مرتفعات وسطى (2250م)', lat: 15.3694, lon: 44.1910 },
+    { id: 'dhamar', name: 'ذمار', zone: 'قاع جهران (2400م)', lat: 14.5426, lon: 44.4051 },
+    { id: 'ibb', name: 'إب', zone: 'مرتفعات رطبة (2050م)', lat: 13.9759, lon: 44.1709 },
+    { id: 'amran', name: 'عمران', zone: 'أحواض مرتفعة (2300م)', lat: 15.6594, lon: 43.9439 },
+    { id: 'saada', name: 'صعدة', zone: 'أحواض شمالية (1850م)', lat: 16.9402, lon: 43.7639 },
+    { id: 'taiz', name: 'تعز', zone: 'مرتفعات وأودية (1400م)', lat: 13.5789, lon: 44.0219 },
+    { id: 'hudaydah', name: 'الحديدة', zone: 'سهل تهامة الساحلي', lat: 14.7979, lon: 42.9540 }
+  ];
+
+  const CROP_VARIETIES = {
+    tomato: ['هجين 448', 'إليسا', 'توباز', 'سوبر رد', 'صنف محلي'],
+    potato: ['سبونتا', 'أجريا', 'مونديال', 'ديزيريه', 'أريزونا']
+  };
+
+  // In-App Option Lists (Replaces All Native <select> Menus)
+  const OPTION_CATALOGS = {
+    pesticide: {
+      title: 'اختر المبيد / المرض المستهدف',
+      hiddenInputId: 'pesticideNameValue',
+      displaySpanId: 'pesticideNameDisplay',
+      items: [
+        'مبيد فطري للندوة المتأخرة (مانكوزيب / ميتالاكسيل)',
+        'مبيد فطري للندوة المبكرة (أزوكسيستروبين)',
+        'مبيد حشري للذبابة البيضاء والمن (إيميداكلوبريد)',
+        'مبيد حشري لحافرة أنفاق الطماطم (توتا أبسلوتا)',
+        'مبيد عناكب وحلم (أبامكتين)',
+        'مبيد نحاسي وقائي (أوكسي كلورور النحاس)'
+      ]
+    },
+    fertilizer: {
+      title: 'اختر نوع السماد',
+      hiddenInputId: 'fertilizerTypeValue',
+      displaySpanId: 'fertilizerTypeDisplay',
+      items: [
+        'السماد الأبيض يوريا',
+        'السماد المركب NPK',
+        'عالي البوتاسيوم',
+        'عالي الفسفور',
+        'كالسيوم وبورون',
+        'كاسرات ملوحة'
+      ]
+    },
+    fieldWork: {
+      title: 'اختر نوع العملية الحقلية',
+      hiddenInputId: 'fieldWorkValue',
+      displaySpanId: 'fieldWorkDisplay',
+      items: [
+        'ترديم',
+        'تقليم',
+        'تربيط دعامات',
+        'إزالة نباتات مصابة'
+      ]
+    }
+  };
+
+  const ARABIC_MONTHS = [
+    'يناير',
+    'فبراير',
+    'مارس',
+    'أبريل',
+    'مايو',
+    'يونيو',
+    'يوليو',
+    'أغسطس',
+    'سبتمبر',
+    'أكتوبر',
+    'نوفمبر',
+    'ديسمبر'
+  ];
+
+  // --------------------------------------------------------------------------
+  // 2. Yemeni Agricultural Dialect Dictionary & Proactive Field Rules
+  // --------------------------------------------------------------------------
+  const YEMENI_DIALECT_TERMS = [
+    {
+      keys: ['اللفحة', 'لفحة', 'لفحه'],
+      scientific: 'الندوة المتأخرة أو المبكرة (Late / Early Blight) — مرض فطري ينشط مع الرطوبة العالية وندى الصباح.'
+    },
+    {
+      keys: ['الدبس', 'دبس', 'ندوة عسلية'],
+      scientific: 'إفرازات عسلية ناتجة عن حشرة المنّ أو الذبابة البيضاء وتجذب العفن الهبابي.'
+    },
+    {
+      keys: ['الرمد', 'رمد'],
+      scientific: 'البياض الدقيقي (Powdery Mildew) أو تبقع الأوراق الفطري.'
+    },
+    {
+      keys: ['السّافي', 'السافي', 'سافي'],
+      scientific: 'الرياح الجافة المحملة بالغبار التي تسبب جفاف حواف الأوراق وتساقط الأزهار.'
+    },
+    {
+      keys: ['الترديم', 'ترديم'],
+      scientific: 'تحضين التربة حول سيقان البطاطس والطماطم لحماية الدرنات من الاخضرار وتقوية الجذور.'
+    },
+    {
+      keys: ['السقيا', 'سقيا'],
+      scientific: 'جدولة الري الحقلي وتوازن الرطوبة الأرضية.'
+    },
+    {
+      keys: ['الناموسة البيضاء', 'الذبابة البيضاء', 'ذبابة بيضاء'],
+      scientific: 'الذبابة البيضاء (Bemisia tabaci) — ناقلة فيروس تجعد واصفرار أوراق الطماطم (TYLCV).'
+    },
+    {
+      keys: ['الضريب', 'الصقيع', 'صقيع'],
+      scientific: 'انخفاض الحرارة الليلية دون 4 درجات مئوية مما يسبب تجمد العصارة النباتية وتلف الأنسجة.'
+    }
+  ];
+
+  const AGRI_RULES = [
+    {
+      id: 'frost_danger',
+      severity: 'high',
+      title: 'تحذير صقيع (ضريب) ليلي محتمل',
+      condition: (ctx) => ctx.weather && ctx.weather.minTemp <= 4,
+      message: (ctx) =>
+        `صغرى الليلة المتوقعة ${ctx.weather.minTemp}°م في ${ctx.location.name}. يُنصح بإعطاء رية خفيفة قبل الغروب لتدفئة التربة وتقليل أثر الصقيع على ${ctx.cropLabel}.`
+    },
+    {
+      id: 'late_blight_risk',
+      severity: 'high',
+      title: 'خطر مرتفع للندوة المتأخرة (اللفحة)',
+      condition: (ctx) =>
+        ctx.weather && ctx.weather.humidity >= 75 && ctx.weather.temp >= 11 && ctx.weather.temp <= 23,
+      message: (ctx) =>
+        `الرطوبة الحالية ${ctx.weather.humidity}% مع حرارة معتدلة (${ctx.weather.temp}°م) تهيئ بيئة مثالية للفحة. افحص السطح السفلي للأوراق وتجنب الري المسائي.`
+    },
+    {
+      id: 'wind_spray_halt',
+      severity: 'medium',
+      title: 'رياح نشطة — أوقف الرش الورقي',
+      condition: (ctx) => ctx.weather && ctx.weather.wind >= 18,
+      message: (ctx) =>
+        `سرعة الرياح ${ctx.weather.wind} كم/س. يُمنع رش المبيدات أو المغذيات الورقية حالياً لتفادي انجراف المحلول وفقدان الفعالية.`
+    },
+    {
+      id: 'heat_whitefly_alert',
+      severity: 'medium',
+      title: 'إجهاد حراري ونشاط الذبابة البيضاء',
+      condition: (ctx) => ctx.weather && ctx.weather.temp >= 32,
+      message: (ctx) =>
+        `الحرارة مرتفعة (${ctx.weather.temp}°م). قسّم الري إلى فترات صباحية مبكرة وراقب الذبابة البيضاء (الناموسة البيضاء) والعناكب.`
+    },
+    {
+      id: 'salinity_management',
+      severity: 'medium',
+      title: 'تنبيه إدارة الملوحة في الحقل',
+      condition: (ctx) => ctx.crop && ctx.crop.salinity === true,
+      message: () =>
+        'بسبب وجود ملوحة في الماء أو التربة: أضف كاسرات ملوحة (هيوميك أسيد + كالسيوم) بانتظام وتجنب تعطيش النبات لئلا تتركز الأملاح حول الجذور.'
+    },
+    {
+      id: 'potato_earthing_up',
+      severity: 'low',
+      title: 'موعد الترديم وتغطية الدرنات',
+      condition: (ctx) => ctx.crop && ctx.crop.type === 'potato' && ctx.ageDays >= 25 && ctx.ageDays <= 45,
+      message: (ctx) =>
+        `عمر البطاطس ${ctx.ageDays} يوماً: نفّذ عملية الترديم (التحضين) جيداً لمنع تعرض الدرنات للشمس واخضرارها وحمايتها من فراشة درنات البطاطس.`
+    },
+    {
+      id: 'tomato_calcium_boron',
+      severity: 'low',
+      title: 'دعم العقد ومنع عفن الطرف الزهري',
+      condition: (ctx) => ctx.crop && ctx.crop.type === 'tomato' && ctx.ageDays >= 35 && ctx.ageDays <= 75,
+      message: (ctx) =>
+        `عمر الطماطم ${ctx.ageDays} يوماً (مرحلة التزهير والعقد): احرص على رش الكالسيوم والبورون صباحاً وانتظام السقيا لمنع عفن الطرف الزهري.`
+    }
+  ];
+
+  // --------------------------------------------------------------------------
+  // 3. Application State
+  // --------------------------------------------------------------------------
+  let state = {
+    location: loadJSON(STORAGE_KEYS.LOCATION, null),
+    weather: loadJSON(STORAGE_KEYS.WEATHER, null),
+    crop: loadJSON(STORAGE_KEYS.CROP, null),
+    logs: loadJSON(STORAGE_KEYS.LOGS, []),
+    chatHistory: loadJSON(STORAGE_KEYS.CHAT, []),
+    pendingImageBase64: null,
+    pendingImageMime: 'image/jpeg',
+    isEditingCrop: false,
+    confirmCallback: null,
+    onboardingIndex: 0,
+    isRecording: false,
+    recognitionInstance: null,
+    committedText: '',
+    livePhraseText: '',
+    activeSpeakingBtn: null,
+    activeDateTarget: null,
+    calViewYear: new Date().getFullYear(),
+    calViewMonth: new Date().getMonth()
+  };
+
+  // --------------------------------------------------------------------------
+  // 4. Safe Storage Helpers & SVG Icon Bank (ZERO Emojis)
+  // --------------------------------------------------------------------------
+  function loadJSON(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveJSON(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      showToast('تعذر حفظ البيانات محلياً بسبب امتلاء الذاكرة', 'warn');
+    }
+  }
+
+  function getSvgIcon(name) {
+    const icons = {
+      tomato: `<svg width="26" height="26" viewBox="0 0 36 36" fill="none"><circle cx="18" cy="20" r="11" fill="#C93B2B"/><path d="M18 9C16 6 12 6 10 8C13 9 15 10 18 11C21 10 23 9 26 8C24 6 20 6 18 9Z" fill="#236454"/><path d="M18 6V11" stroke="#236454" stroke-width="2" stroke-linecap="round"/></svg>`,
+      potato: `<svg width="26" height="26" viewBox="0 0 36 36" fill="none"><path d="M10 19C9 13 14 9 20 10C26 11 29 16 27 22C25 27 18 28 13 26C10 24.5 10.5 22 10 19Z" fill="#DF7A35"/><circle cx="16" cy="16" r="1.2" fill="#8C4718"/><circle cx="22" cy="19" r="1.2" fill="#8C4718"/><circle cx="18" cy="23" r="1.1" fill="#8C4718"/></svg>`,
+      safe: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+      danger: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+      pesticide: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v4M14 2v4M8 6h8l2 4v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V10l2-4z"/><path d="M18 11h3M18 14h2"/></svg>`,
+      fertilizer: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V12"/><path d="M12 12c-4 0-7-2.5-7-6.5 4 0 7 2.5 7 6.5Z"/><path d="M12 12c4 0 7-2.5 7-6.5-4 0-7 2.5-7 6.5Z"/></svg>`,
+      irrigation: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>`,
+      field: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+      trash: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
+      share: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+      speaker: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+      stopSquare: `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
+      checkSmall: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+    };
+    return icons[name] || '';
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. Local Date Utilities (Strict Past & Today Only Enforcement)
+  // --------------------------------------------------------------------------
+  function getTodayIsoLocal() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function addDaysToIso(isoStr, deltaDays) {
+    const [y, m, d] = isoStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    dt.setDate(dt.getDate() + deltaDays);
+    const yy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  function formatArabicDateLabel(isoStr) {
+    if (!isoStr || !isoStr.includes('-')) return 'اختر التاريخ';
+    const [y, m, d] = isoStr.split('-').map(Number);
+    const todayIso = getTodayIsoLocal();
+    const yesterdayIso = addDaysToIso(todayIso, -1);
+    const monthName = ARABIC_MONTHS[m - 1] || '';
+
+    if (isoStr === todayIso) {
+      return `اليوم — ${d} ${monthName} ${y}`;
+    }
+    if (isoStr === yesterdayIso) {
+      return `أمس — ${d} ${monthName} ${y}`;
+    }
+    return `${d} ${monthName} ${y}`;
+  }
+
+  function isFutureDateIso(isoStr) {
+    return isoStr > getTodayIsoLocal();
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. Custom Toast Notification System
+  // --------------------------------------------------------------------------
+  function showToast(message, type = 'success', durationMs = 3600) {
+    const container = document.getElementById('toastContainer');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast-item toast-${type}`;
+    const iconSvg = type === 'success' ? getSvgIcon('safe') : getSvgIcon('danger');
+    toast.innerHTML = `${iconSvg}<span>${escapeHtml(message)}</span>`;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(-8px)';
+      toast.style.transition = 'all 0.22s ease';
+      setTimeout(() => toast.remove(), 240);
+    }, durationMs);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // --------------------------------------------------------------------------
+  // 7. Splash Screen & Full-Width Swipeable Onboarding Carousel
+  // --------------------------------------------------------------------------
+  function runSplashAndStartupFlow() {
+    const splash = document.getElementById('splashScreen');
+    const onboardingSeen = localStorage.getItem(STORAGE_KEYS.ONBOARDING_DONE) === '1';
+
+    setTimeout(() => {
+      if (splash) {
+        splash.classList.add('fade-out');
+        setTimeout(() => splash.classList.add('hidden'), 380);
+      }
+
+      if (!onboardingSeen) {
+        openOnboardingCarousel(false);
+      } else {
+        startWeatherAndLocation();
+      }
+    }, 1500);
+  }
+
+  function openOnboardingCarousel(isReplay = false) {
+    const overlay = document.getElementById('onboardingOverlay');
+    if (!overlay) return;
+
+    overlay.dataset.isReplay = isReplay ? '1' : '0';
+    overlay.classList.remove('hidden');
+    goToOnboardingSlide(0, false);
+  }
+
+  function goToOnboardingSlide(index, animate = true) {
+    const clamped = Math.min(2, Math.max(0, index));
+    state.onboardingIndex = clamped;
+
+    const track = document.getElementById('onboardingTrack');
+    const dots = document.querySelectorAll('#onboardingDots .ob-dot');
+    const nextBtn = document.getElementById('onboardingNextBtn');
+    const stepLabel = document.getElementById('onboardingStepLabel');
+
+    if (track) {
+      track.style.transition = animate ? 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      track.style.transform = `translateX(${clamped * 100}%)`;
+    }
+
+    dots.forEach((dot, idx) => {
+      dot.classList.toggle('active', idx === clamped);
+    });
+
+    if (stepLabel) {
+      stepLabel.textContent = `${clamped + 1} من 3`;
+    }
+
+    if (nextBtn) {
+      nextBtn.querySelector('span').textContent =
+        clamped === 2 ? 'ابدأ استخدام التطبيق' : 'التالي';
+    }
+  }
+
+  function completeOnboarding() {
+    const overlay = document.getElementById('onboardingOverlay');
+    const isReplay = overlay && overlay.dataset.isReplay === '1';
+    localStorage.setItem(STORAGE_KEYS.ONBOARDING_DONE, '1');
+    if (overlay) overlay.classList.add('hidden');
+
+    if (!isReplay || !state.location) {
+      startWeatherAndLocation();
+    }
+  }
+
+  function setupOnboardingEvents() {
+    const viewport = document.getElementById('onboardingViewport');
+    const nextBtn = document.getElementById('onboardingNextBtn');
+    const skipBtn = document.getElementById('skipOnboardingBtn');
+    const reopenBtn = document.getElementById('reopenOnboardingBtn');
+
+    if (viewport) {
+      let touchStartX = 0;
+      let touchStartY = 0;
+
+      viewport.addEventListener(
+        'touchstart',
+        (e) => {
+          if (e.touches && e.touches.length === 1) {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+          }
+        },
+        { passive: true }
+      );
+
+      viewport.addEventListener(
+        'touchend',
+        (e) => {
+          if (!e.changedTouches || e.changedTouches.length === 0) return;
+          const dx = e.changedTouches[0].clientX - touchStartX;
+          const dy = e.changedTouches[0].clientY - touchStartY;
+
+          if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx > 0 && state.onboardingIndex < 2) {
+              goToOnboardingSlide(state.onboardingIndex + 1, true);
+            } else if (dx < 0 && state.onboardingIndex > 0) {
+              goToOnboardingSlide(state.onboardingIndex - 1, true);
+            }
+          }
+        },
+        { passive: true }
+      );
+    }
+
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        if (state.onboardingIndex < 2) {
+          goToOnboardingSlide(state.onboardingIndex + 1, true);
+        } else {
+          completeOnboarding();
+        }
+      });
+    }
+
+    if (skipBtn) {
+      skipBtn.addEventListener('click', completeOnboarding);
+    }
+
+    if (reopenBtn) {
+      reopenBtn.addEventListener('click', () => openOnboardingCarousel(true));
+    }
+  }
+
+  function startWeatherAndLocation() {
+    if (state.location) {
+      renderWeatherUI();
+      setLocationAndFetchWeather(state.location);
+    } else {
+      detectGpsLocation(false);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 8. Arabic Text-to-Speech (Read AI Response Aloud)
+  // --------------------------------------------------------------------------
+  function stopActiveSpeech() {
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore synthesis cancel errors
+      }
+    }
+    if (state.activeSpeakingBtn) {
+      state.activeSpeakingBtn.classList.remove('speaking');
+      state.activeSpeakingBtn.innerHTML = `${getSvgIcon('speaker')}<span>استماع للرد</span>`;
+      state.activeSpeakingBtn = null;
+    }
+  }
+
+  function toggleSpeakAiReply(rawText, buttonEl) {
+    if (!('speechSynthesis' in window)) {
+      showToast('القراءة الصوتية غير مدعومة في هذا المتصفح', 'warn');
+      return;
+    }
+
+    const wasSameButton = state.activeSpeakingBtn === buttonEl;
+    stopActiveSpeech();
+
+    if (wasSameButton) {
+      return;
+    }
+
+    const cleanSpeechText = String(rawText)
+      .replace(/[#*`>_~-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleanSpeechText) return;
+
+    const utterance = new SpeechSynthesisUtterance(cleanSpeechText);
+    utterance.lang = 'ar-SA';
+    utterance.rate = 0.96;
+    utterance.pitch = 1.0;
+
+    const voices = window.speechSynthesis.getVoices();
+    const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ar'));
+    if (arabicVoice) {
+      utterance.voice = arabicVoice;
+    }
+
+    state.activeSpeakingBtn = buttonEl;
+    buttonEl.classList.add('speaking');
+    buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
+
+    utterance.onend = () => {
+      if (state.activeSpeakingBtn === buttonEl) {
+        stopActiveSpeech();
+      }
+    };
+
+    utterance.onerror = () => {
+      if (state.activeSpeakingBtn === buttonEl) {
+        stopActiveSpeech();
+      }
+      showToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز', 'warn');
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. Share Case Report with Agricultural Engineer
+  // --------------------------------------------------------------------------
+  async function shareCaseWithEngineer(subjectTitle, detailsBody) {
+    const locText = state.location ? `${state.location.name} (${state.location.zone})` : 'غير محددة';
+    const weatherText = state.weather
+      ? `الحرارة ${state.weather.temp}°م | الرطوبة ${state.weather.humidity}% | الرياح ${state.weather.wind} كم/س | صغرى الليلة ${state.weather.minTemp}°م (${state.weather.desc})`
+      : 'غير متوفر';
+
+    let cropText = 'لم يُحدد محصول بعد';
+    if (state.crop) {
+      const cLabel = state.crop.type === 'tomato' ? 'طماطم' : 'بطاطس';
+      const age = calculateDaysBetween(state.crop.plantingDate);
+      const stage = getCropStageDetails(state.crop.type, age).name;
+      cropText = `${cLabel} (${state.crop.variety}) — العمر: ${age} يوم (${stage}) — المساحة: ${state.crop.area} لبنة — الري: ${state.crop.irrigationType}`;
+    }
+
+    const reportText = [
+      'استشارة زراعية — المستشار الزراعي الذكي (اليمن)',
+      `الموضوع: ${subjectTitle}`,
+      `المنطقة: ${locText}`,
+      `المحصول: ${cropText}`,
+      `الطقس الحي: ${weatherText}`,
+      '--- تفاصيل الحالة والتشخيص ---',
+      detailsBody.trim()
+    ].join('\n');
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'استشارة زراعية - المستشار الزراعي الذكي',
+          text: reportText
+        });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(reportText);
+      showToast('تم نسخ تقرير الحالة لمشاركته مع المهندس الزراعي', 'success');
+    } catch {
+      showToast('تعذر النسخ التلقائي، يرجى المحاولة يدوياً', 'warn');
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Custom Bottom Sheets Manager + In-App Date & Option Pickers
+  // --------------------------------------------------------------------------
+  function openSheet(sheetId, keepParentSheet = false) {
+    if (!keepParentSheet) {
+      closeAllSheets(true);
+    }
+    const backdrop = document.getElementById('sheetBackdrop');
+    const sheet = document.getElementById(sheetId);
+    if (!backdrop || !sheet) return;
+
+    backdrop.classList.remove('hidden');
+    sheet.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      backdrop.classList.add('visible');
+      sheet.classList.add('open');
+    });
+  }
+
+  function closeSingleSheet(sheetId) {
+    const sheet = document.getElementById(sheetId);
+    if (!sheet) return;
+    sheet.classList.remove('open');
+    setTimeout(() => {
+      sheet.classList.add('hidden');
+      const anyOpen = document.querySelector('.bottom-sheet.open');
+      if (!anyOpen) {
+        const backdrop = document.getElementById('sheetBackdrop');
+        if (backdrop) {
+          backdrop.classList.remove('visible');
+          backdrop.classList.add('hidden');
+        }
+      }
+    }, 260);
+  }
+
+  function closeAllSheets(immediate = false) {
+    const backdrop = document.getElementById('sheetBackdrop');
+    const sheets = document.querySelectorAll('.bottom-sheet');
+
+    if (immediate) {
+      if (backdrop) {
+        backdrop.classList.remove('visible');
+        backdrop.classList.add('hidden');
+      }
+      sheets.forEach((s) => {
+        s.classList.remove('open');
+        s.classList.add('hidden');
+      });
+      return;
+    }
+
+    if (backdrop) backdrop.classList.remove('visible');
+    sheets.forEach((s) => s.classList.remove('open'));
+
+    setTimeout(() => {
+      if (backdrop) backdrop.classList.add('hidden');
+      sheets.forEach((s) => s.classList.add('hidden'));
+    }, 280);
+  }
+
+  function openConfirmSheet({ title, message, confirmLabel, onConfirm }) {
+    document.getElementById('confirmTitle').textContent = title;
+    document.getElementById('confirmMessage').textContent = message;
+    const actionBtn = document.getElementById('confirmActionBtn');
+    actionBtn.textContent = confirmLabel || 'تأكيد';
+    state.confirmCallback = onConfirm;
+    openSheet('confirmSheet');
+  }
+
+  // Custom In-App Option Selector Sheet
+  function openCustomOptionPicker(catalogKey) {
+    const catalog = OPTION_CATALOGS[catalogKey];
+    if (!catalog) return;
+
+    const titleEl = document.getElementById('customOptionSheetTitle');
+    const listEl = document.getElementById('customOptionList');
+    const hiddenInput = document.getElementById(catalog.hiddenInputId);
+    const displaySpan = document.getElementById(catalog.displaySpanId);
+
+    titleEl.textContent = catalog.title;
+    const currentVal = hiddenInput.value;
+
+    listEl.innerHTML = catalog.items
+      .map((itemText) => {
+        const isSel = itemText === currentVal;
+        return `
+          <button type="button" class="option-choice-row ${isSel ? 'selected' : ''}" data-opt-val="${escapeHtml(itemText)}">
+            <span>${escapeHtml(itemText)}</span>
+            <span class="option-radio-dot">${isSel ? getSvgIcon('checkSmall') : ''}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.option-choice-row').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chosen = btn.dataset.optVal;
+        hiddenInput.value = chosen;
+        displaySpan.textContent = chosen;
+        closeSingleSheet('customOptionSheet');
+      });
+    });
+
+    openSheet('customOptionSheet', true);
+  }
+
+  // Custom In-App Calendar Date Picker (Past & Today Only)
+  function setDateFieldValue(targetKey, isoStr) {
+    const safeIso = isFutureDateIso(isoStr) ? getTodayIsoLocal() : isoStr;
+    if (targetKey === 'crop') {
+      document.getElementById('cropDateInput').value = safeIso;
+      document.getElementById('cropDateDisplay').textContent = formatArabicDateLabel(safeIso);
+    } else if (targetKey === 'log') {
+      document.getElementById('logDateInput').value = safeIso;
+      document.getElementById('logDateDisplay').textContent = formatArabicDateLabel(safeIso);
+    }
+  }
+
+  function openCustomDatePicker(targetKey) {
+    state.activeDateTarget = targetKey;
+    const currentIso =
+      targetKey === 'crop'
+        ? document.getElementById('cropDateInput').value || getTodayIsoLocal()
+        : document.getElementById('logDateInput').value || getTodayIsoLocal();
+
+    const [y, m] = currentIso.split('-').map(Number);
+    state.calViewYear = y;
+    state.calViewMonth = m - 1;
+
+    renderCalendarGrid();
+    openSheet('customDateSheet', true);
+  }
+
+  function renderCalendarGrid() {
+    const todayIso = getTodayIsoLocal();
+    const [todayY, todayM] = todayIso.split('-').map(Number);
+
+    const selectedIso =
+      state.activeDateTarget === 'crop'
+        ? document.getElementById('cropDateInput').value
+        : document.getElementById('logDateInput').value;
+
+    const year = state.calViewYear;
+    const month = state.calViewMonth;
+
+    document.getElementById('calMonthYearLabel').textContent = `${ARABIC_MONTHS[month]} ${year}`;
+
+    // Disable Next Month button if already on current year/month (prevents browsing future months)
+    const nextBtn = document.getElementById('calNextMonthBtn');
+    const isCurrentMonthOrLater = year > todayY || (year === todayY && month >= todayM - 1);
+    nextBtn.disabled = isCurrentMonthOrLater;
+
+    const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0 = Sunday
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const grid = document.getElementById('calDaysGrid');
+    let cellsHtml = '';
+
+    for (let blank = 0; blank < firstDayOfWeek; blank += 1) {
+      cellsHtml += '<span class="cal-day-empty"></span>';
+    }
+
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const isFuture = isFutureDateIso(iso);
+      const isToday = iso === todayIso;
+      const isSelected = iso === selectedIso;
+
+      const classes = [
+        'cal-day-btn',
+        isToday ? 'today' : '',
+        isSelected ? 'selected' : '',
+        isFuture ? 'disabled-future' : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      cellsHtml += `<button type="button" class="${classes}" data-cal-iso="${iso}" ${isFuture ? 'disabled' : ''}>${day}</button>`;
+    }
+
+    grid.innerHTML = cellsHtml;
+
+    grid.querySelectorAll('.cal-day-btn:not(.disabled-future)').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chosenIso = btn.dataset.calIso;
+        setDateFieldValue(state.activeDateTarget, chosenIso);
+        closeSingleSheet('customDateSheet');
+      });
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. Bottom Navigation & Sliding Active Pill
+  // --------------------------------------------------------------------------
+  function switchTab(tabName) {
+    stopActiveSpeech();
+    const tabs = document.querySelectorAll('.nav-tab');
+    const views = document.querySelectorAll('.view-screen');
+    const pill = document.getElementById('navActivePill');
+
+    let activeIndex = 0;
+    tabs.forEach((btn, idx) => {
+      const isMatch = btn.dataset.tab === tabName;
+      btn.classList.toggle('active', isMatch);
+      if (isMatch) activeIndex = idx;
+    });
+
+    if (pill) {
+      pill.style.transform = `translateX(${-activeIndex * 100}%)`;
+    }
+
+    views.forEach((view) => {
+      view.classList.toggle('active', view.dataset.view === tabName);
+    });
+
+    if (tabName === 'chat') {
+      const list = document.getElementById('chatMessagesList');
+      if (list) list.scrollTop = list.scrollHeight;
+    } else if (tabName === 'log') {
+      renderLogScreen();
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 12. Explicit Geolocation Permissions & Accurate Arabic Time Periods
+  // --------------------------------------------------------------------------
+  function renderGovernorateGrid() {
+    const grid = document.getElementById('governorateGrid');
+    if (!grid) return;
+
+    grid.innerHTML = YEMEN_GOVERNORATES.map((gov) => {
+      const isSelected = state.location && state.location.id === gov.id;
+      return `
+        <button type="button" class="gov-card-btn ${isSelected ? 'selected' : ''}" data-gov-id="${gov.id}">
+          <strong>${gov.name}</strong>
+          <span>${gov.zone}</span>
+        </button>
+      `;
+    }).join('');
+
+    grid.querySelectorAll('.gov-card-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gov = YEMEN_GOVERNORATES.find((g) => g.id === btn.dataset.govId);
+        if (gov) {
+          setLocationAndFetchWeather({
+            id: gov.id,
+            name: gov.name,
+            zone: gov.zone,
+            lat: gov.lat,
+            lon: gov.lon,
+            source: 'manual'
+          });
+          closeAllSheets();
+        }
+      });
+    });
+  }
+
+  function findNearestGovernorate(lat, lon) {
+    let closest = YEMEN_GOVERNORATES[0];
+    let minDist = Infinity;
+
+    YEMEN_GOVERNORATES.forEach((gov) => {
+      const dLat = lat - gov.lat;
+      const dLon = lon - gov.lon;
+      const dist = dLat * dLat + dLon * dLon;
+      if (dist < minDist) {
+        minDist = dist;
+        closest = gov;
+      }
+    });
+    return closest;
+  }
+
+  function detectGpsLocation(silent = false) {
+    if (!('geolocation' in navigator)) {
+      if (!silent) {
+        showToast(
+          'تعذر تحديد موقعك عبر GPS حالياً — تأكد من تشغيل خدمة الموقع في الهاتف أو اختر منطقتك يدوياً.',
+          'warn',
+          4500
+        );
+        renderGovernorateGrid();
+        openSheet('locationSheet');
+      }
+      return;
+    }
+
+    document.getElementById('headerLocationName').textContent = 'تحديد الموقع';
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        const nearest = findNearestGovernorate(latitude, longitude);
+        const locObj = {
+          id: nearest.id,
+          name: nearest.name,
+          zone: `موقع GPS قرب ${nearest.name}`,
+          lat: Number(latitude.toFixed(4)),
+          lon: Number(longitude.toFixed(4)),
+          source: 'gps'
+        };
+        setLocationAndFetchWeather(locObj);
+        showToast(`تم تحديد موقعك في ${nearest.name}`, 'success');
+      },
+      (error) => {
+        if (!state.location) {
+          document.getElementById('headerLocationName').textContent = 'اختر المنطقة';
+          document.getElementById('weatherRegionTitle').textContent = 'اختر محافظتك لعرض الطقس';
+          document.getElementById('weatherConditionDesc').textContent =
+            'اضغط على زر الموقع بالأعلى للتحديد التلقائي أو اليدوي';
+        } else {
+          renderWeatherUI();
+        }
+
+        if (error && error.code === 1) {
+          showToast(
+            'تم رفض صلاحية الموقع الجغرافي — يرجى تفعيل إذن الموقع من إعدادات المتصفح أو اختيار محافظتك يدوياً.',
+            'error',
+            5000
+          );
+          renderGovernorateGrid();
+          openSheet('locationSheet');
+        } else {
+          showToast(
+            'تعذر تحديد موقعك عبر GPS حالياً — تأكد من تشغيل خدمة الموقع في الهاتف أو اختر منطقتك يدوياً.',
+            'warn',
+            4500
+          );
+          if (!state.location) {
+            renderGovernorateGrid();
+            openSheet('locationSheet');
+          }
+        }
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+    );
+  }
+
+  function getArabicTimeInfo(isoTimeString) {
+    let hour24 = 0;
+    let minute = 0;
+
+    try {
+      if (isoTimeString && isoTimeString.includes('T')) {
+        const timePart = isoTimeString.split('T')[1];
+        const parts = timePart.split(':');
+        hour24 = parseInt(parts[0], 10);
+        minute = parseInt(parts[1], 10);
+      } else {
+        const now = new Date();
+        const adenParts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Aden',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        }).formatToParts(now);
+        hour24 = parseInt(adenParts.find((p) => p.type === 'hour').value, 10);
+        minute = parseInt(adenParts.find((p) => p.type === 'minute').value, 10);
+      }
+    } catch {
+      const now = new Date();
+      hour24 = now.getHours();
+      minute = now.getMinutes();
+    }
+
+    let periodLabel = 'ليلاً';
+    if (hour24 >= 3 && hour24 <= 5) {
+      periodLabel = 'فجراً';
+    } else if (hour24 >= 6 && hour24 <= 8) {
+      periodLabel = 'صبحاً';
+    } else if (hour24 >= 9 && hour24 <= 11) {
+      periodLabel = 'صباحاً';
+    } else if (hour24 >= 12 && hour24 <= 14) {
+      periodLabel = 'ظهراً';
+    } else if (hour24 >= 15 && hour24 <= 17) {
+      periodLabel = 'عصراً';
+    } else if (hour24 >= 18 && hour24 <= 20) {
+      periodLabel = 'مساءً';
+    } else {
+      periodLabel = 'ليلاً';
+    }
+
+    const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+    const hh = String(hour12).padStart(2, '0');
+    const mm = String(minute).padStart(2, '0');
+
+    return {
+      hour24,
+      periodLabel,
+      formattedTime: `${hh}:${mm} ${periodLabel}`
+    };
+  }
+
+  function translateWmoWeatherCode(code, isDay, humidity = 50, hour24 = 12) {
+    const isDarkPeriod = Number(isDay) === 0 || hour24 >= 21 || hour24 <= 5;
+
+    if (code === 0) {
+      return isDarkPeriod ? 'سماء صافية' : 'سماء صافية ومشمسة';
+    }
+    if (code === 1 || code === 2) {
+      return 'غائم جزئياً';
+    }
+    if (code === 3) {
+      return 'غائم كلياً';
+    }
+    if (code === 45 || code === 48 || humidity >= 88) {
+      return 'ضباب / رطوبة عالية';
+    }
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+      return 'زخات مطر متفرقة';
+    }
+    if (code >= 71 && code <= 77) {
+      return 'أجواء شديدة البرودة وصقيع';
+    }
+    if (code >= 95) {
+      return 'عاصفة رعدية محتملة';
+    }
+    return 'أجواء مستقرة للزراعة المكشوفة';
+  }
+
+  async function setLocationAndFetchWeather(locObj) {
+    state.location = locObj;
+    saveJSON(STORAGE_KEYS.LOCATION, locObj);
+    renderGovernorateGrid();
+
+    document.getElementById('headerLocationName').textContent = locObj.name;
+    document.getElementById('weatherRegionTitle').textContent = `${locObj.name} — ${locObj.zone}`;
+    document.getElementById('weatherConditionDesc').textContent = 'جاري جلب بيانات الطقس الحية...';
+
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${locObj.lat}&longitude=${locObj.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,is_day,weather_code&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Asia%2FAden&forecast_days=1`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Weather API failed');
+
+      const data = await response.json();
+      const isDay = Number(data.current.is_day);
+      const humidity = Math.round(data.current.relative_humidity_2m);
+      const code = Number(data.current.weather_code);
+      const timeInfo = getArabicTimeInfo(data.current.time);
+      const skyDesc = translateWmoWeatherCode(code, isDay, humidity, timeInfo.hour24);
+
+      const weatherObj = {
+        temp: Math.round(data.current.temperature_2m),
+        humidity,
+        wind: Math.round(data.current.wind_speed_10m),
+        isDay,
+        code,
+        desc: `تحديث الساعة ${timeInfo.formattedTime} • ${skyDesc}`,
+        minTemp: Math.round(data.daily.temperature_2m_min[0]),
+        maxTemp: Math.round(data.daily.temperature_2m_max[0]),
+        precipProb: data.daily.precipitation_probability_max ? data.daily.precipitation_probability_max[0] : 0,
+        updatedAt: new Date().toISOString()
+      };
+
+      state.weather = weatherObj;
+      saveJSON(STORAGE_KEYS.WEATHER, weatherObj);
+      renderWeatherUI();
+      renderCropAndAlerts();
+    } catch {
+      document.getElementById('weatherConditionDesc').textContent =
+        state.weather ? `${state.weather.desc} (آخر قراءة محفوظة)` : 'تعذر الاتصال بخدمة الطقس حالياً';
+      if (state.weather) renderWeatherUI();
+    }
+  }
+
+  function renderWeatherUI() {
+    if (!state.location) return;
+    document.getElementById('headerLocationName').textContent = state.location.name;
+    document.getElementById('weatherRegionTitle').textContent = `${state.location.name} — ${state.location.zone}`;
+
+    if (!state.weather) return;
+    document.getElementById('weatherConditionDesc').textContent = state.weather.desc;
+    document.getElementById('weatherTemp').textContent = `${state.weather.temp}°`;
+    document.getElementById('weatherHumidity').textContent = `${state.weather.humidity}%`;
+    document.getElementById('weatherWind').textContent = `${state.weather.wind} كم/س`;
+    document.getElementById('weatherMinTemp').textContent = `${state.weather.minTemp}°`;
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. Crop Management, Dynamic Varieties, Growth Stages, PHI & Alerts
+  // --------------------------------------------------------------------------
+  function renderVarietyChipsForCrop(cropType) {
+    const container = document.getElementById('varietyChipsContainer');
+    const input = document.getElementById('cropVarietyInput');
+    if (!container) return;
+
+    const varieties = CROP_VARIETIES[cropType] || CROP_VARIETIES.tomato;
+    if (input) {
+      input.placeholder =
+        cropType === 'tomato' ? 'مثل: هجين 448 أو إليسا' : 'مثل: سبونتا أو أجريا';
+    }
+
+    container.innerHTML = varieties
+      .map((v) => `<button type="button" class="mini-pill-btn" data-variety="${escapeHtml(v)}">${escapeHtml(v)}</button>`)
+      .join('');
+
+    container.querySelectorAll('[data-variety]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (input) input.value = btn.dataset.variety;
+      });
+    });
+  }
+
+  function calculateDaysBetween(startDateStr, endDate = new Date()) {
+    if (!startDateStr || !startDateStr.includes('-')) return 0;
+    const [y, m, d] = startDateStr.split('-').map(Number);
+    const start = new Date(y, m - 1, d);
+    if (Number.isNaN(start.getTime())) return 0;
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(endDate);
+    end.setHours(0, 0, 0, 0);
+    const diff = Math.floor((end - start) / (1000 * 60 * 60 * 24));
+    return Math.max(0, diff);
+  }
+
+  function getCropStageDetails(cropType, ageDays) {
+    if (cropType === 'tomato') {
+      if (ageDays <= 20) {
+        return {
+          name: 'التأسيس وتجذير الشتلات',
+          advice: [
+            'انتظام الري الخفيف لتشجيع انتشار المجموع الجذري دون إغراق.',
+            'إضافة جرعة عالي الفسفور لتنشيط الجذور في التربة.',
+            'مراقبة الحفار والدودة القارضة حول سيقان الشتلات الصغيرة.'
+          ]
+        };
+      }
+      if (ageDays <= 45) {
+        return {
+          name: 'النمو الخضري وبداية التزهير',
+          advice: [
+            'توازن التسميد بالسماد المركب NPK لدعم المجموع الخضري.',
+            'البدء بتربيط الدعامات وإزالة الأوراق السفلية الملامسة للتربة.',
+            'الوقاية المبكرة من الذبابة البيضاء وحافرة الأنفاق.'
+          ]
+        };
+      }
+      if (ageDays <= 75) {
+        return {
+          name: 'التزهير وعقد الثمار',
+          advice: [
+            'رش الكالسيوم والبورون لتثبيت الأزهار ومنع عفن الطرف الزهري.',
+            'تجنب التذبذب الحاد في الري لمنع تشقق الثمار.',
+            'فحص الحقل دورياً ضد الندوة المتأخرة عند ارتفاع الرطوبة.'
+          ]
+        };
+      }
+      return {
+        name: 'التحجيم والنضج والحصاد',
+        advice: [
+          'التركيز على سماد عالي البوتاسيوم لزيادة صلابة وجودة الثمار.',
+          'الالتزام الصارم بفترة الأمان (PHI) لأي مبيد قبل القطف.',
+          'جمع الثمار الناضجة صباحاً قبل اشتداد حرارة الشمس.'
+        ]
+      };
+    }
+
+    if (ageDays <= 25) {
+      return {
+        name: 'الإنبات وتأسيس المجموع الجذري',
+        advice: [
+          'الحفاظ على رطوبة معتدلة دون تشبع مائي لتفادي عفن التقاوي.',
+          'تجهيز التربة للترديم الأول عند اكتمال الإنبات.',
+          'مراقبة ديدان التربة القارضة.'
+        ]
+      };
+    }
+    if (ageDays <= 50) {
+      return {
+        name: 'النمو الخضري وتكوين المدادات',
+        advice: [
+          'تنفيذ الترديم (التحضين) الجيد لتغطية منطقة تكوّن الدرنات.',
+          'التسميد بالمركب المتوازن واليوريا باعتدال لبناء عرش قوي.',
+          'الرش الوقائي ضد الندوة المبكرة والمتأخرة في المرتفعات.'
+        ]
+      };
+    }
+    if (ageDays <= 85) {
+      return {
+        name: 'صب وتحجيم الدرنات',
+        advice: [
+          'التسميد بعالي البوتاسيوم لزيادة وزن وحجم الدرنات.',
+          'انتظام السقيا لمنع تشوه الدرنات أو القلب الأجوف.',
+          'سد أي تشققات في التربة لحماية الدرنات من فراشة البطاطس.'
+        ]
+      };
+    }
+    return {
+      name: 'النضج وتصلب القشرة للحصاد',
+      advice: [
+        'تقليل الري تدريجياً قبل القلع بـ 10 أيام لتصلب قشرة الدرنات.',
+        'التحقق من انتهاء فترة أمان المبيدات قبل الحصاد.',
+        'القلع في طقس جاف وتجفيف الدرنات في الظل قبل التعبئة.'
+      ]
+    };
+  }
+
+  function getActivePhiStatus() {
+    const pesticideLogs = state.logs.filter((item) => item.category === 'pesticide' && Number(item.phiDays) > 0);
+    if (pesticideLogs.length === 0) {
+      return { isBlocked: false, remainingDays: 0, pesticideName: '' };
+    }
+
+    let maxRemaining = 0;
+    let activePesticide = '';
+
+    pesticideLogs.forEach((log) => {
+      const elapsed = calculateDaysBetween(log.date);
+      const remaining = Number(log.phiDays) - elapsed;
+      if (remaining > maxRemaining) {
+        maxRemaining = remaining;
+        activePesticide = log.title;
+      }
+    });
+
+    return {
+      isBlocked: maxRemaining > 0,
+      remainingDays: maxRemaining,
+      pesticideName: activePesticide
+    };
+  }
+
+  function renderCropAndAlerts() {
+    const emptyCard = document.getElementById('emptyCropState');
+    const dashboard = document.getElementById('activeCropDashboard');
+
+    if (!state.crop) {
+      emptyCard.classList.remove('hidden');
+      dashboard.classList.add('hidden');
+      return;
+    }
+
+    emptyCard.classList.add('hidden');
+    dashboard.classList.remove('hidden');
+
+    const phi = getActivePhiStatus();
+    const phiBanner = document.getElementById('phiBanner');
+    const phiIcon = document.getElementById('phiBannerIcon');
+    const phiTitle = document.getElementById('phiBannerTitle');
+    const phiSub = document.getElementById('phiBannerSub');
+
+    if (phi.isBlocked) {
+      phiBanner.className = 'phi-banner phi-danger';
+      phiIcon.innerHTML = getSvgIcon('danger');
+      phiTitle.textContent = `ممنوع القطف لمتبقي ${phi.remainingDays} ${phi.remainingDays === 1 ? 'يوم' : 'أيام'}`;
+      phiSub.textContent = `بسبب رش: ${phi.pesticideName}`;
+    } else {
+      phiBanner.className = 'phi-banner phi-safe';
+      phiIcon.innerHTML = getSvgIcon('safe');
+      phiTitle.textContent = 'المحصول آمن للحصاد';
+      phiSub.textContent = 'لا توجد فترة تحريم نشطة لأي مبيد مرشوش';
+    }
+
+    const cropLabel = state.crop.type === 'tomato' ? 'طماطم' : 'بطاطس';
+    const ageDays = calculateDaysBetween(state.crop.plantingDate);
+    const stage = getCropStageDetails(state.crop.type, ageDays);
+
+    document.getElementById('cropIconBox').innerHTML = getSvgIcon(state.crop.type);
+    document.getElementById('cropTitleText').textContent = cropLabel;
+    document.getElementById('cropVarietyBadge').textContent = state.crop.variety;
+    document.getElementById('cropAreaBadge').textContent = `${state.crop.area} لبنة`;
+    document.getElementById('cropAgeDays').textContent = `${ageDays} يوم`;
+    document.getElementById('cropStageName').textContent = stage.name;
+
+    const tagsRow = document.getElementById('cropSoilWaterTags');
+    tagsRow.innerHTML = `
+      <span class="badge badge-neutral">تربة ${escapeHtml(state.crop.soilType)}</span>
+      <span class="badge badge-green">ري ${escapeHtml(state.crop.irrigationType)}</span>
+      <span class="badge ${state.crop.salinity ? 'badge-amber' : 'badge-neutral'}">
+        ${state.crop.salinity ? 'توجد ملوحة' : 'بدون ملوحة'}
+      </span>
+      <span class="badge badge-neutral">زراعة: ${escapeHtml(state.crop.plantingDate)}</span>
+    `;
+
+    const adviceList = document.getElementById('cropStageAdviceList');
+    adviceList.innerHTML = stage.advice.map((tip) => `<li>${escapeHtml(tip)}</li>`).join('');
+
+    const ctx = {
+      location: state.location || { name: 'منطقتك' },
+      weather: state.weather,
+      crop: state.crop,
+      cropLabel,
+      ageDays
+    };
+
+    const matchedAlerts = AGRI_RULES.filter((rule) => {
+      try {
+        return rule.condition(ctx);
+      } catch {
+        return false;
+      }
+    });
+
+    const alertsList = document.getElementById('proactiveAlertsList');
+    document.getElementById('alertsCountBadge').textContent = String(matchedAlerts.length);
+
+    if (matchedAlerts.length === 0) {
+      alertsList.innerHTML = `
+        <div class="alert-item">
+          <div class="alert-item-body">
+            <strong class="alert-item-title">الوضع المناخي والحقلي مستقر</strong>
+            <p class="alert-item-desc">لا توجد مخاطر صقيع أو رطوبة حرجة حالياً في ${escapeHtml(ctx.location.name)}. استمر بجدول المتابعة المعتاد.</p>
+          </div>
+        </div>
+      `;
+    } else {
+      alertsList.innerHTML = matchedAlerts
+        .map((alert) => {
+          const msgText = alert.message(ctx);
+          return `
+            <div class="alert-item severity-${alert.severity}">
+              <div class="alert-item-body">
+                <strong class="alert-item-title">${escapeHtml(alert.title)}</strong>
+                <p class="alert-item-desc">${escapeHtml(msgText)}</p>
+              </div>
+              <button type="button" class="share-consult-btn" data-share-title="${escapeHtml(alert.title)}" data-share-body="${escapeHtml(msgText)}">
+                ${getSvgIcon('share')}
+                <span>استشارة المهندس الزراعي</span>
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+
+      alertsList.querySelectorAll('.share-consult-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          shareCaseWithEngineer(btn.dataset.shareTitle, btn.dataset.shareBody);
+        });
+      });
+    }
+  }
+
+  function openCropModalForCreate() {
+    state.isEditingCrop = false;
+    document.getElementById('addCropSheetTitle').textContent = 'إضافة محصول للمراقبة';
+    document.getElementById('saveCropBtn').querySelector('span').textContent = 'حفظ وبدء المراقبة';
+
+    document.getElementById('cropForm').reset();
+    setDateFieldValue('crop', getTodayIsoLocal());
+    document.getElementById('salinityStatusLabel').textContent = 'لا توجد ملوحة ملحوظة';
+    renderVarietyChipsForCrop('tomato');
+    openSheet('addCropSheet');
+  }
+
+  function openCropModalForEdit() {
+    if (!state.crop) return;
+    state.isEditingCrop = true;
+    document.getElementById('addCropSheetTitle').textContent = 'تعديل بيانات المحصول';
+    document.getElementById('saveCropBtn').querySelector('span').textContent = 'حفظ التعديلات';
+
+    const typeRadio = document.querySelector(`input[name="cropType"][value="${state.crop.type}"]`);
+    if (typeRadio) typeRadio.checked = true;
+    renderVarietyChipsForCrop(state.crop.type);
+
+    document.getElementById('cropVarietyInput').value = state.crop.variety;
+    setDateFieldValue('crop', state.crop.plantingDate);
+    document.getElementById('cropAreaInput').value = state.crop.area;
+
+    const soilRadio = document.querySelector(`input[name="soilType"][value="${state.crop.soilType}"]`);
+    if (soilRadio) soilRadio.checked = true;
+
+    const irrRadio = document.querySelector(`input[name="irrigationType"][value="${state.crop.irrigationType}"]`);
+    if (irrRadio) irrRadio.checked = true;
+
+    const salToggle = document.getElementById('cropSalinityToggle');
+    salToggle.checked = Boolean(state.crop.salinity);
+    document.getElementById('salinityStatusLabel').textContent = salToggle.checked
+      ? 'نعم — توجد ملوحة في الماء أو التربة'
+      : 'لا توجد ملوحة ملحوظة';
+
+    openSheet('addCropSheet');
+  }
+
+  // --------------------------------------------------------------------------
+  // 14. Screen 2: Server-Only Smart Advisor Chat, Image Compression & Progress
+  // --------------------------------------------------------------------------
+  const SERVER_UNAVAILABLE_MSG =
+    'لا يوجد رد حالياً — تعذر الاتصال بخادم الذكاء الاصطناعي، يرجى المحاولة لاحقاً.';
+
+  function detectYemeniTerms(text) {
+    const banner = document.getElementById('dialectBanner');
+    const bannerText = document.getElementById('dialectBannerText');
+    if (!banner || !bannerText) return;
+
+    const normalized = text.trim();
+    if (!normalized) {
+      banner.classList.add('hidden');
+      return;
+    }
+
+    const found = YEMENI_DIALECT_TERMS.find((item) => item.keys.some((k) => normalized.includes(k)));
+    if (found) {
+      const matchedWord = found.keys.find((k) => normalized.includes(k));
+      bannerText.textContent = `مصطلح محلي (${matchedWord}): ${found.scientific}`;
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  function renderChatHistory() {
+    const list = document.getElementById('chatMessagesList');
+    if (!list) return;
+
+    const existingBubbles = list.querySelectorAll('.msg-bubble');
+    existingBubbles.forEach((b) => b.remove());
+
+    state.chatHistory.forEach((msg) => {
+      appendMessageBubbleToDOM(msg, false);
+    });
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function formatAiTextToHtml(text) {
+    const lines = escapeHtml(text).split('\n').filter((l) => l.trim() !== '');
+    let html = '';
+    let inList = false;
+
+    lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('- ') || trimmed.startsWith('* ') || /^\d+\./.test(trimmed)) {
+        if (!inList) {
+          html += '<ul>';
+          inList = true;
+        }
+        const cleanItem = trimmed.replace(/^(-|\*|\d+\.)\s*/, '');
+        html += `<li>${cleanItem.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')}</li>`;
+      } else {
+        if (inList) {
+          html += '</ul>';
+          inList = false;
+        }
+        if (trimmed.startsWith('### ') || trimmed.startsWith('## ')) {
+          html += `<h4>${trimmed.replace(/^#+\s*/, '')}</h4>`;
+        } else {
+          html += `<p>${trimmed.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')}</p>`;
+        }
+      }
+    });
+
+    if (inList) html += '</ul>';
+    return html || `<p>${escapeHtml(text)}</p>`;
+  }
+
+  function appendMessageBubbleToDOM(msg, shouldScroll = true, withUploadOverlay = false) {
+    const list = document.getElementById('chatMessagesList');
+    if (!list) return null;
+
+    const div = document.createElement('div');
+    const isError = Boolean(msg.isError);
+    div.className = `msg-bubble ${msg.role === 'user' ? 'msg-user' : `msg-ai${isError ? ' msg-error' : ''}`}`;
+
+    if (msg.role === 'user') {
+      let inner = '';
+      if (msg.imageUrl) {
+        inner += `
+          <div class="msg-img-wrapper">
+            <img src="${msg.imageUrl}" alt="صورة مرفقة" class="msg-attached-img" />
+            ${
+              withUploadOverlay
+                ? `<div class="img-upload-overlay">
+                     <span class="upload-percent-text">0%</span>
+                     <div class="upload-progress-track">
+                       <div class="upload-progress-fill"></div>
+                     </div>
+                   </div>`
+                : ''
+            }
+          </div>
+        `;
+      }
+      if (msg.text) {
+        inner += `<div>${escapeHtml(msg.text)}</div>`;
+      }
+      div.innerHTML = inner;
+    } else {
+      div.innerHTML = `<div>${formatAiTextToHtml(msg.text)}</div>`;
+      if (!isError) {
+        const actionsRow = document.createElement('div');
+        actionsRow.className = 'msg-actions-row';
+
+        const audioBtn = document.createElement('button');
+        audioBtn.type = 'button';
+        audioBtn.className = 'msg-audio-btn';
+        audioBtn.setAttribute('aria-label', 'قراءة الرد صوتياً');
+        audioBtn.innerHTML = `${getSvgIcon('speaker')}<span>استماع للرد</span>`;
+        audioBtn.addEventListener('click', () => {
+          toggleSpeakAiReply(msg.text, audioBtn);
+        });
+
+        const shareBtn = document.createElement('button');
+        shareBtn.type = 'button';
+        shareBtn.className = 'share-consult-btn';
+        shareBtn.innerHTML = `${getSvgIcon('share')}<span>استشارة المهندس الزراعي</span>`;
+        shareBtn.addEventListener('click', () => {
+          shareCaseWithEngineer('تشخيص وتوصية المستشار الذكي', msg.text);
+        });
+
+        actionsRow.appendChild(audioBtn);
+        actionsRow.appendChild(shareBtn);
+        div.appendChild(actionsRow);
+      }
+    }
+
+    list.appendChild(div);
+    if (shouldScroll) {
+      list.scrollTop = list.scrollHeight;
+    }
+    return div;
+  }
+
+  function showTypingIndicator() {
+    const list = document.getElementById('chatMessagesList');
+    if (!list || document.getElementById('typingIndicator')) return;
+
+    const el = document.createElement('div');
+    el.id = 'typingIndicator';
+    el.className = 'typing-bubble';
+    el.innerHTML = '<span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>';
+    list.appendChild(el);
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function hideTypingIndicator() {
+    const el = document.getElementById('typingIndicator');
+    if (el) el.remove();
+  }
+
+  function compressLeafImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('File read failed'));
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Image load failed'));
+        img.onload = () => {
+          const MAX_DIM = 1024;
+          let { width, height } = img;
+
+          if (width > MAX_DIM || height > MAX_DIM) {
+            if (width >= height) {
+              height = Math.round((height * MAX_DIM) / width);
+              width = MAX_DIM;
+            } else {
+              width = Math.round((width * MAX_DIM) / height);
+              height = MAX_DIM;
+            }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let quality = 0.72;
+          let dataUrl = canvas.toDataURL('image/jpeg', quality);
+
+          while (dataUrl.length * 0.75 > 195 * 1024 && quality > 0.4) {
+            quality -= 0.1;
+            dataUrl = canvas.toDataURL('image/jpeg', quality);
+          }
+
+          const sizeKb = Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+          resolve({ dataUrl, sizeKb });
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function postToGeminiServer(payloadObj, onUploadProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/gemini', true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 45000;
+
+      if (xhr.upload && typeof onUploadProgress === 'function') {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && e.total > 0) {
+            const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+            onUploadProgress(pct);
+          }
+        };
+        xhr.upload.onload = () => {
+          onUploadProgress(100);
+        };
+      }
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (parsed && parsed.reply) {
+              resolve(parsed.reply);
+            } else {
+              reject(new Error('Invalid server payload'));
+            }
+          } catch {
+            reject(new Error('JSON parse failed'));
+          }
+        } else {
+          reject(new Error(`Server error ${xhr.status}`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error'));
+      xhr.ontimeout = () => reject(new Error('Request timeout'));
+
+      xhr.send(JSON.stringify(payloadObj));
+    });
+  }
+
+  async function handleChatSubmit(event) {
+    event.preventDefault();
+    if (state.isRecording) {
+      stopVoiceModal(true);
+    }
+
+    const input = document.getElementById('chatTextInput');
+    const text = input.value.trim();
+    const attachedImg = state.pendingImageBase64;
+    const attachedMime = state.pendingImageMime;
+
+    if (!text && !attachedImg) {
+      showToast('اكتب سؤالك أو أرفق صورة للورقة أولاً', 'warn');
+      return;
+    }
+
+    const userMsg = {
+      role: 'user',
+      text,
+      imageUrl: attachedImg || null,
+      timestamp: new Date().toISOString()
+    };
+    state.chatHistory.push(userMsg);
+    saveJSON(STORAGE_KEYS.CHAT, state.chatHistory.slice(-30));
+
+    const userBubbleEl = appendMessageBubbleToDOM(userMsg, true, Boolean(attachedImg));
+
+    input.value = '';
+    input.style.height = 'auto';
+    document.getElementById('dialectBanner').classList.add('hidden');
+    clearAttachedImage();
+
+    showTypingIndicator();
+
+    const contextPayload = {
+      location: state.location,
+      weather: state.weather,
+      crop: state.crop
+        ? {
+            ...state.crop,
+            ageDays: calculateDaysBetween(state.crop.plantingDate)
+          }
+        : null,
+      recentLogs: state.logs.slice(0, 5)
+    };
+
+    const overlayEl = userBubbleEl ? userBubbleEl.querySelector('.img-upload-overlay') : null;
+    const percentTextEl = overlayEl ? overlayEl.querySelector('.upload-percent-text') : null;
+    const fillBarEl = overlayEl ? overlayEl.querySelector('.upload-progress-fill') : null;
+
+    let replyText = '';
+    let isServerError = false;
+
+    try {
+      const recentTurns = state.chatHistory
+        .slice(-8)
+        .filter((m) => !m.isError)
+        .map((m) => ({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          text: String(m.text || '').slice(0, 800),
+          hasImage: Boolean(m.imageUrl)
+        }));
+
+      replyText = await postToGeminiServer(
+        {
+          sessionId: getOrCreateUserSessionId(),
+          message: text || 'افحص هذه الصورة لورقة النبات وحدد الإصابة والعلاج.',
+          imageBase64: attachedImg ? attachedImg.split(',')[1] : null,
+          imageMimeType: attachedMime,
+          context: {
+            ...contextPayload,
+            recentTurns
+          }
+        },
+        (pct) => {
+          if (percentTextEl) percentTextEl.textContent = `${pct}%`;
+          if (fillBarEl) fillBarEl.style.width = `${pct}%`;
+          if (pct >= 100 && overlayEl) {
+            overlayEl.classList.add('upload-done');
+            if (percentTextEl) percentTextEl.textContent = '100%';
+          }
+        }
+      );
+    } catch (err) {
+      isServerError = true;
+      const reason = err && err.message ? err.message : 'Network/CORS error';
+      replyText = `${SERVER_UNAVAILABLE_MSG}\nالسبب الفني: ${reason} (تأكد من فتح https://shuraa-agri-bot.hamedhide2004.workers.dev/health في المتصفح).`;
+      if (overlayEl) {
+        overlayEl.remove();
+      }
+    }
+
+    if (overlayEl && !isServerError) {
+      setTimeout(() => {
+        overlayEl.style.opacity = '0';
+        setTimeout(() => overlayEl.remove(), 300);
+      }, 650);
+    }
+
+    hideTypingIndicator();
+
+    const aiMsg = {
+      role: 'ai',
+      text: replyText,
+      isError: isServerError,
+      timestamp: new Date().toISOString()
+    };
+
+    if (!isServerError) {
+      state.chatHistory.push(aiMsg);
+      saveJSON(STORAGE_KEYS.CHAT, state.chatHistory.slice(-30));
+    }
+
+    appendMessageBubbleToDOM(aiMsg, true);
+  }
+
+  function clearAttachedImage() {
+    state.pendingImageBase64 = null;
+    document.getElementById('cameraInput').value = '';
+    document.getElementById('imagePreviewBar').classList.add('hidden');
+    document.getElementById('imagePreviewThumb').src = '';
+  }
+
+  // --------------------------------------------------------------------------
+  // 15. Centered Voice Modal — Zero-Duplication Android Chrome Engine
+  // --------------------------------------------------------------------------
+  function mergeWithoutOverlap(baseStr, additionStr) {
+    const base = baseStr.replace(/\s+/g, ' ').trim();
+    const add = additionStr.replace(/\s+/g, ' ').trim();
+    if (!add) return base;
+    if (!base) return add;
+
+    if (base === add || base.endsWith(add)) return base;
+    if (add.startsWith(base)) return add;
+
+    const baseWords = base.split(' ');
+    const addWords = add.split(' ');
+    const maxCheck = Math.min(baseWords.length, addWords.length);
+
+    let overlapCount = 0;
+    for (let k = maxCheck; k >= 1; k -= 1) {
+      const tail = baseWords.slice(-k).join(' ');
+      const head = addWords.slice(0, k).join(' ');
+      if (tail === head) {
+        overlapCount = k;
+        break;
+      }
+    }
+
+    const uniqueRemainder = addWords.slice(overlapCount).join(' ');
+    return uniqueRemainder ? `${base} ${uniqueRemainder}` : base;
+  }
+
+  function renderVoiceTranscriptBox() {
+    const box = document.getElementById('voiceTranscriptBox');
+    if (!box) return;
+
+    const combinedDisplay = mergeWithoutOverlap(state.committedText, state.livePhraseText);
+
+    if (!combinedDisplay) {
+      box.innerHTML = '<span class="voice-placeholder">ابدأ الكلام وسيظهر النص هنا مباشرة...</span>';
+    } else {
+      box.textContent = combinedDisplay;
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  function stopVoiceModal(applyTextToChat = true) {
+    state.isRecording = false;
+
+    if (state.recognitionInstance) {
+      try {
+        state.recognitionInstance.onresult = null;
+        state.recognitionInstance.onerror = null;
+        state.recognitionInstance.onend = null;
+        state.recognitionInstance.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      state.recognitionInstance = null;
+    }
+
+    const modal = document.getElementById('voiceModal');
+    if (modal) modal.classList.add('hidden');
+
+    if (applyTextToChat) {
+      const finalCombined = mergeWithoutOverlap(state.committedText, state.livePhraseText);
+
+      if (finalCombined) {
+        const input = document.getElementById('chatTextInput');
+        const existing = input.value.trim();
+        input.value = existing ? `${existing} ${finalCombined}` : finalCombined;
+        input.style.height = 'auto';
+        input.style.height = `${Math.min(input.scrollHeight, 92)}px`;
+        detectYemeniTerms(input.value);
+      }
+    }
+
+    state.committedText = '';
+    state.livePhraseText = '';
+  }
+
+  function setupVoiceRecognition() {
+    const micBtn = document.getElementById('micBtn');
+    const stopBtn = document.getElementById('stopVoiceBtn');
+    const cancelBtn = document.getElementById('cancelVoiceBtn');
+    const voiceModal = document.getElementById('voiceModal');
+    if (!micBtn || !voiceModal) return;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    micBtn.addEventListener('click', () => {
+      if (!SpeechRecognition) {
+        showToast(
+          'يرجى السماح بصلاحية الميكروفون للمتصفح لاستخدام الإدخال الصوتي، أو تأكد من فتح التطبيق عبر رابط آمن.',
+          'warn',
+          4800
+        );
+        return;
+      }
+
+      if (state.isRecording) return;
+
+      stopActiveSpeech();
+      state.isRecording = true;
+      state.committedText = '';
+      state.livePhraseText = '';
+      renderVoiceTranscriptBox();
+      voiceModal.classList.remove('hidden');
+
+      const spawnSingleUtteranceSession = () => {
+        if (!state.isRecording) return;
+
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'ar-YE';
+        recognition.continuous = false;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        state.recognitionInstance = recognition;
+
+        recognition.onresult = (event) => {
+          if (!state.isRecording) return;
+          const latestIdx = event.results.length - 1;
+          const transcript = event.results[latestIdx][0].transcript.replace(/\s+/g, ' ').trim();
+          state.livePhraseText = transcript;
+          renderVoiceTranscriptBox();
+        };
+
+        recognition.onerror = (event) => {
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            stopVoiceModal(false);
+            showToast(
+              'يرجى السماح بصلاحية الميكروفون للمتصفح لاستخدام الإدخال الصوتي، أو تأكد من فتح التطبيق عبر رابط آمن.',
+              'error',
+              5000
+            );
+          } else if (event.error === 'audio-capture') {
+            stopVoiceModal(false);
+            showToast(
+              'تعذر الوصول إلى ميكروفون الهاتف — تأكد أنه غير مستخدم في تطبيق آخر.',
+              'error',
+              4800
+            );
+          }
+        };
+
+        recognition.onend = () => {
+          if (!state.isRecording) return;
+
+          if (state.livePhraseText) {
+            state.committedText = mergeWithoutOverlap(state.committedText, state.livePhraseText);
+            state.livePhraseText = '';
+            renderVoiceTranscriptBox();
+          }
+
+          setTimeout(() => {
+            if (state.isRecording) {
+              try {
+                spawnSingleUtteranceSession();
+              } catch {
+                stopVoiceModal(true);
+              }
+            }
+          }, 90);
+        };
+
+        try {
+          recognition.start();
+        } catch {
+          stopVoiceModal(false);
+          showToast(
+            'تعذر الوصول إلى ميكروفون الهاتف — تأكد أنه غير مستخدم في تطبيق آخر.',
+            'error',
+            4800
+          );
+        }
+      };
+
+      spawnSingleUtteranceSession();
+    });
+
+    if (stopBtn) {
+      stopBtn.addEventListener('click', () => stopVoiceModal(true));
+    }
+
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', () => stopVoiceModal(false));
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 16. Screen 3: Seasonal Agricultural Log (Strict Crop Prerequisite + CSV)
+  // --------------------------------------------------------------------------
+  function updateLogDynamicFields(category) {
+    document.querySelectorAll('.dynamic-op-fields').forEach((el) => el.classList.add('hidden'));
+    const target = document.getElementById(`logFields-${category}`);
+    if (target) target.classList.remove('hidden');
+  }
+
+  function renderLogScreen() {
+    const guardCard = document.getElementById('logNoCropGuard');
+    const activeSection = document.getElementById('logActiveSection');
+    const exportBtn = document.getElementById('exportCsvBtn');
+
+    // Enforce Crop Prerequisite: User CANNOT add operations before adding a crop
+    if (!state.crop) {
+      if (guardCard) guardCard.classList.remove('hidden');
+      if (activeSection) activeSection.classList.add('hidden');
+      if (exportBtn) exportBtn.classList.add('hidden');
+      return;
+    }
+
+    if (guardCard) guardCard.classList.add('hidden');
+    if (activeSection) activeSection.classList.remove('hidden');
+    if (exportBtn) exportBtn.classList.remove('hidden');
+
+    const list = document.getElementById('logTimelineList');
+    const totalEl = document.getElementById('totalOpsCount');
+    const phiEl = document.getElementById('logPhiStatusText');
+
+    totalEl.textContent = String(state.logs.length);
+
+    const phi = getActivePhiStatus();
+    if (phi.isBlocked) {
+      phiEl.textContent = `ممنوع القطف (${phi.remainingDays} يوم)`;
+      phiEl.className = 'summary-num text-red';
+    } else {
+      phiEl.textContent = 'آمن للحصاد';
+      phiEl.className = 'summary-num text-green';
+    }
+
+    if (state.logs.length === 0) {
+      list.innerHTML = `
+        <div class="card empty-state-card">
+          <h3 class="card-title">لا توجد عمليات مسجلة بعد</h3>
+          <p class="body-text muted-text">ابدأ بتسجيل عمليات الرش والتسميد والسقيا لحساب فترة الأمان تلقائياً.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const sorted = [...state.logs].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const categoryLabels = {
+      pesticide: 'رش مبيد',
+      fertilizer: 'تسميد',
+      irrigation: 'ري (سقيا)',
+      field: 'عملية حقلية'
+    };
+
+    list.innerHTML = sorted
+      .map((item) => {
+        let phiBadgeHtml = '';
+        if (item.category === 'pesticide') {
+          const elapsed = calculateDaysBetween(item.date);
+          const rem = Number(item.phiDays) - elapsed;
+          if (rem > 0) {
+            phiBadgeHtml = `<span class="badge badge-red">فترة أمان نشطة: متبقي ${rem} يوم</span>`;
+          } else {
+            phiBadgeHtml = `<span class="badge badge-green">انتهت فترة الأمان (${item.phiDays} يوم)</span>`;
+          }
+        }
+
+        return `
+          <article class="log-entry-card">
+            <div class="log-cat-icon cat-${item.category}">
+              ${getSvgIcon(item.category)}
+            </div>
+            <div class="log-entry-body">
+              <div class="log-entry-top">
+                <strong class="log-entry-title">${escapeHtml(item.title)}</strong>
+                <button type="button" class="icon-btn-soft icon-btn-danger delete-log-btn" data-log-id="${item.id}" aria-label="حذف العملية">
+                  ${getSvgIcon('trash')}
+                </button>
+              </div>
+              <p class="log-entry-detail">${escapeHtml(item.detail)}</p>
+              <div class="log-entry-meta">
+                <span class="badge badge-neutral">${categoryLabels[item.category]}</span>
+                <span class="badge badge-neutral">${escapeHtml(item.date)}</span>
+                ${phiBadgeHtml}
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+
+    list.querySelectorAll('.delete-log-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const logId = btn.dataset.logId;
+        openConfirmSheet({
+          title: 'حذف العملية الزراعية',
+          message: 'سيتم حذف هذه العملية وتحديث حالة فترة الأمان الغذائي فوراً. هل تريد المتابعة؟',
+          confirmLabel: 'حذف العملية',
+          onConfirm: () => {
+            state.logs = state.logs.filter((l) => l.id !== logId);
+            saveJSON(STORAGE_KEYS.LOGS, state.logs);
+            renderLogScreen();
+            renderCropAndAlerts();
+            showToast('تم حذف العملية من السجل', 'success');
+          }
+        });
+      });
+    });
+  }
+
+  function exportLogsToCsv() {
+    if (!state.crop) {
+      showToast('أضف محصولاً أولاً قبل تصدير السجل', 'warn');
+      return;
+    }
+
+    if (state.logs.length === 0) {
+      showToast('السجل فارغ حالياً، أضف عملية أولاً للتصدير', 'warn');
+      return;
+    }
+
+    const categoryNames = {
+      pesticide: 'رش مبيد',
+      fertilizer: 'تسميد',
+      irrigation: 'ري',
+      field: 'عملية حقلية'
+    };
+
+    const headers = ['التاريخ', 'نوع العملية', 'البيان', 'التفاصيل والملاحظات', 'فترة الأمان (يوم)'];
+    const rows = state.logs.map((l) => [
+      l.date,
+      categoryNames[l.category] || l.category,
+      `"${String(l.title).replace(/"/g, '""')}"`,
+      `"${String(l.detail).replace(/"/g, '""')}"`,
+      l.category === 'pesticide' ? l.phiDays : '0'
+    ]);
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `سجل-المزرعة-${getTodayIsoLocal()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('تم تصدير السجل الزراعي بصيغة CSV', 'success');
+  }
+
+  // --------------------------------------------------------------------------
+  // 17. Event Bindings & Bootstrap
+  // --------------------------------------------------------------------------
+  function bindEvents() {
+    setupOnboardingEvents();
+
+    // Bottom Navigation Tabs
+    document.querySelectorAll('.nav-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Header Location Capsule
+    document.getElementById('locationPillBtn').addEventListener('click', () => {
+      renderGovernorateGrid();
+      openSheet('locationSheet');
+    });
+
+    document.getElementById('refreshWeatherBtn').addEventListener('click', () => {
+      if (state.location) {
+        setLocationAndFetchWeather(state.location);
+        showToast('تم تحديث بيانات الطقس الحية', 'success');
+      } else {
+        openSheet('locationSheet');
+      }
+    });
+
+    document.getElementById('detectGpsBtn').addEventListener('click', () => {
+      closeAllSheets();
+      detectGpsLocation(false);
+    });
+
+    // Close Bottom Sheets
+    document.getElementById('sheetBackdrop').addEventListener('click', () => closeAllSheets());
+    document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
+      btn.addEventListener('click', () => closeAllSheets());
+    });
+
+    // Nested Custom Date Picker & Custom Option Picker Sheet Controls
+    document.getElementById('cropDateTriggerBtn').addEventListener('click', () => openCustomDatePicker('crop'));
+    document.getElementById('logDateTriggerBtn').addEventListener('click', () => openCustomDatePicker('log'));
+
+    document.getElementById('closeDateSheetBtn').addEventListener('click', () => closeSingleSheet('customDateSheet'));
+    document.getElementById('closeOptionSheetBtn').addEventListener('click', () => closeSingleSheet('customOptionSheet'));
+
+    document.getElementById('calPrevMonthBtn').addEventListener('click', () => {
+      state.calViewMonth -= 1;
+      if (state.calViewMonth < 0) {
+        state.calViewMonth = 11;
+        state.calViewYear -= 1;
+      }
+      renderCalendarGrid();
+    });
+
+    document.getElementById('calNextMonthBtn').addEventListener('click', () => {
+      const [todayY, todayM] = getTodayIsoLocal().split('-').map(Number);
+      if (state.calViewYear > todayY || (state.calViewYear === todayY && state.calViewMonth >= todayM - 1)) {
+        return;
+      }
+      state.calViewMonth += 1;
+      if (state.calViewMonth > 11) {
+        state.calViewMonth = 0;
+        state.calViewYear += 1;
+      }
+      renderCalendarGrid();
+    });
+
+    document.querySelectorAll('[data-date-offset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const offset = Number(btn.dataset.dateOffset) || 0;
+        const targetIso = addDaysToIso(getTodayIsoLocal(), Math.min(0, offset));
+        setDateFieldValue(state.activeDateTarget, targetIso);
+        closeSingleSheet('customDateSheet');
+      });
+    });
+
+    document.querySelectorAll('[data-open-option-picker]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openCustomOptionPicker(btn.dataset.openOptionPicker);
+      });
+    });
+
+    // Add / Edit / Delete Crop Actions
+    document.getElementById('openAddCropBtn').addEventListener('click', openCropModalForCreate);
+    document.getElementById('logGoAddCropBtn').addEventListener('click', openCropModalForCreate);
+    document.getElementById('editCropBtn').addEventListener('click', openCropModalForEdit);
+
+    document.getElementById('deleteCropBtn').addEventListener('click', () => {
+      openConfirmSheet({
+        title: 'حذف المحصول المراقَب',
+        message: 'هل تريد إزالة المحصول الحالي من لوحة المراقبة والعودة للشاشة الفارغة؟',
+        confirmLabel: 'حذف المحصول',
+        onConfirm: () => {
+          state.crop = null;
+          localStorage.removeItem(STORAGE_KEYS.CROP);
+          renderCropAndAlerts();
+          renderLogScreen();
+          showToast('تم حذف المحصول بنجاح', 'success');
+        }
+      });
+    });
+
+    // Dynamic Commercial Varieties when switching Tomato / Potato
+    document.querySelectorAll('input[name="cropType"]').forEach((radio) => {
+      radio.addEventListener('change', (e) => {
+        document.getElementById('cropVarietyInput').value = '';
+        renderVarietyChipsForCrop(e.target.value);
+      });
+    });
+
+    // Salinity Switch Label Toggle
+    document.getElementById('cropSalinityToggle').addEventListener('change', (e) => {
+      document.getElementById('salinityStatusLabel').textContent = e.target.checked
+        ? 'نعم — توجد ملوحة في الماء أو التربة'
+        : 'لا توجد ملوحة ملحوظة';
+    });
+
+    // Save Crop Form (Strict Past/Today Date Check)
+    document.getElementById('cropForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const type = document.querySelector('input[name="cropType"]:checked').value;
+      const variety = document.getElementById('cropVarietyInput').value.trim();
+      const plantingDate = document.getElementById('cropDateInput').value;
+      const area = Number(document.getElementById('cropAreaInput').value);
+      const soilType = document.querySelector('input[name="soilType"]:checked').value;
+      const irrigationType = document.querySelector('input[name="irrigationType"]:checked').value;
+      const salinity = document.getElementById('cropSalinityToggle').checked;
+
+      if (!variety || !plantingDate || !area || area <= 0) {
+        showToast('يرجى إكمال جميع حقول المحصول بشكل صحيح', 'warn');
+        return;
+      }
+
+      if (isFutureDateIso(plantingDate)) {
+        showToast('لا يمكن اختيار تاريخ زراعة مستقبلي، اختر اليوم أو تاريخاً سابقاً', 'error');
+        return;
+      }
+
+      state.crop = {
+        type,
+        variety,
+        plantingDate,
+        area,
+        soilType,
+        irrigationType,
+        salinity
+      };
+
+      saveJSON(STORAGE_KEYS.CROP, state.crop);
+      closeAllSheets();
+      renderCropAndAlerts();
+      renderLogScreen();
+      showToast(state.isEditingCrop ? 'تم تحديث بيانات المحصول' : 'تمت إضافة المحصول وبدأت المراقبة', 'success');
+    });
+
+    // Chat Interactions
+    const chatInput = document.getElementById('chatTextInput');
+    chatInput.addEventListener('input', () => {
+      chatInput.style.height = 'auto';
+      chatInput.style.height = `${Math.min(chatInput.scrollHeight, 92)}px`;
+      detectYemeniTerms(chatInput.value);
+    });
+
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById('chatInputForm').dispatchEvent(new Event('submit'));
+      }
+    });
+
+    document.getElementById('chatInputForm').addEventListener('submit', handleChatSubmit);
+
+    // Quick Question Chips
+    document.querySelectorAll('.quick-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        chatInput.value = chip.dataset.prompt;
+        detectYemeniTerms(chatInput.value);
+        document.getElementById('chatInputForm').dispatchEvent(new Event('submit'));
+      });
+    });
+
+    // Camera Leaf Upload with Permission Feedback & Canvas Compression
+    const cameraInput = document.getElementById('cameraInput');
+    document.getElementById('cameraBtn').addEventListener('click', () => {
+      try {
+        if (!cameraInput) throw new Error('Camera input missing');
+        cameraInput.click();
+      } catch {
+        showToast(
+          'تعذر الوصول إلى الكاميرا — يرجى منح إذن الكاميرا للمتصفح أو اختيار صورة من الاستوديو.',
+          'error',
+          4800
+        );
+      }
+    });
+
+    cameraInput.addEventListener('error', () => {
+      showToast(
+        'تعذر الوصول إلى الكاميرا — يرجى منح إذن الكاميرا للمتصفح أو اختيار صورة من الاستوديو.',
+        'error',
+        4800
+      );
+    });
+
+    cameraInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      if (!file.type || !file.type.startsWith('image/')) {
+        showToast(
+          'تعذر الوصول إلى الكاميرا — يرجى منح إذن الكاميرا للمتصفح أو اختيار صورة من الاستوديو.',
+          'error',
+          4800
+        );
+        return;
+      }
+
+      try {
+        const { dataUrl, sizeKb } = await compressLeafImage(file);
+        state.pendingImageBase64 = dataUrl;
+        state.pendingImageMime = 'image/jpeg';
+        document.getElementById('imagePreviewThumb').src = dataUrl;
+        document.getElementById('compressedSizeLabel').textContent = `الحجم المضغوط: ${sizeKb} كيلوبايت`;
+        document.getElementById('imagePreviewBar').classList.remove('hidden');
+      } catch {
+        showToast(
+          'تعذر الوصول إلى الكاميرا — يرجى منح إذن الكاميرا للمتصفح أو اختيار صورة من الاستوديو.',
+          'error',
+          4800
+        );
+      }
+    });
+
+    document.getElementById('removeImageBtn').addEventListener('click', clearAttachedImage);
+
+    // Centered Deduplicated Voice Recognition
+    setupVoiceRecognition();
+
+    // Agricultural Log Screen Actions (Strict Crop Prerequisite Guard)
+    document.getElementById('openAddLogBtn').addEventListener('click', () => {
+      if (!state.crop) {
+        showToast('يجب إضافة محصول أولاً قبل تسجيل أي عملية زراعية', 'warn');
+        openCropModalForCreate();
+        return;
+      }
+
+      document.getElementById('logForm').reset();
+      // Reset custom option pickers to defaults
+      Object.keys(OPTION_CATALOGS).forEach((key) => {
+        const cat = OPTION_CATALOGS[key];
+        const firstVal = cat.items[0];
+        document.getElementById(cat.hiddenInputId).value = firstVal;
+        document.getElementById(cat.displaySpanId).textContent = firstVal;
+      });
+
+      setDateFieldValue('log', getTodayIsoLocal());
+      updateLogDynamicFields('pesticide');
+      openSheet('addLogSheet');
+    });
+
+    document.querySelectorAll('input[name="opCategory"]').forEach((radio) => {
+      radio.addEventListener('change', (e) => updateLogDynamicFields(e.target.value));
+    });
+
+    document.querySelectorAll('[data-phi]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById('phiDaysInput').value = btn.dataset.phi;
+      });
+    });
+
+    document.getElementById('logForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+
+      if (!state.crop) {
+        showToast('يجب إضافة محصول أولاً قبل تسجيل أي عملية زراعية', 'warn');
+        closeAllSheets();
+        openCropModalForCreate();
+        return;
+      }
+
+      const category = document.querySelector('input[name="opCategory"]:checked').value;
+      const date = document.getElementById('logDateInput').value;
+      const notes = document.getElementById('logNotesInput').value.trim();
+
+      if (!date || isFutureDateIso(date)) {
+        showToast('لا يمكن تسجيل عملية بتاريخ مستقبلي، اختر اليوم أو تاريخاً سابقاً', 'error');
+        return;
+      }
+
+      let title = '';
+      let detail = '';
+      let phiDays = 0;
+
+      if (category === 'pesticide') {
+        title = document.getElementById('pesticideNameValue').value;
+        phiDays = Math.max(0, Number(document.getElementById('phiDaysInput').value) || 0);
+        detail = `فترة الأمان المحددة: ${phiDays} يوم${notes ? ` — ${notes}` : ''}`;
+      } else if (category === 'fertilizer') {
+        title = document.getElementById('fertilizerTypeValue').value;
+        const qty = document.getElementById('fertilizerQtyInput').value.trim();
+        detail = `${qty ? `الكمية: ${qty}` : 'إضافة سمادية'}${notes ? ` — ${notes}` : ''}`;
+      } else if (category === 'irrigation') {
+        const moisture = document.querySelector('input[name="soilMoisture"]:checked').value;
+        const amt = document.getElementById('irrigationAmountInput').value.trim();
+        title = `سقيا حقلية (رطوبة التربة: ${moisture})`;
+        detail = `${amt ? `المدة/الكمية: ${amt}` : 'ري اعتيادي'}${notes ? ` — ${notes}` : ''}`;
+      } else {
+        title = document.getElementById('fieldWorkValue').value;
+        detail = notes || 'تم تنفيذ العملية الحقلية';
+      }
+
+      const newEntry = {
+        id: `op_${Date.now()}`,
+        category,
+        title,
+        detail,
+        phiDays,
+        date
+      };
+
+      state.logs.unshift(newEntry);
+      saveJSON(STORAGE_KEYS.LOGS, state.logs);
+      closeAllSheets();
+      renderLogScreen();
+      renderCropAndAlerts();
+
+      if (category === 'pesticide' && phiDays > 0) {
+        showToast(`تم تسجيل الرش وتفعيل منع القطف لمدة ${phiDays} يوم`, 'warn');
+      } else {
+        showToast('تم حفظ العملية في السجل الزراعي', 'success');
+      }
+    });
+
+    document.getElementById('exportCsvBtn').addEventListener('click', exportLogsToCsv);
+
+
+    // Font Size Settings Sheet & Controls
+    document.getElementById('openFontSettingsBtn').addEventListener('click', () => {
+      applyFontScalePx(getSavedFontPx());
+      openSheet('fontSizeSheet');
+    });
+    document.getElementById('fontIncreaseBtn').addEventListener('click', () => {
+      applyFontScalePx(getSavedFontPx() + 1);
+    });
+    document.getElementById('fontDecreaseBtn').addEventListener('click', () => {
+      applyFontScalePx(getSavedFontPx() - 1);
+    });
+    document.getElementById('fontResetBtn').addEventListener('click', () => {
+      applyFontScalePx(13.5);
+      showToast('تمت استعادة حجم الخط الافتراضي', 'success');
+    });
+
+    // Confirmation Sheet Buttons
+    document.getElementById('cancelConfirmBtn').addEventListener('click', () => closeAllSheets());
+    document.getElementById('cancelConfirmSecondaryBtn').addEventListener('click', () => closeAllSheets());
+    document.getElementById('confirmActionBtn').addEventListener('click', () => {
+      const fn = state.confirmCallback;
+      state.confirmCallback = null;
+      closeAllSheets();
+      if (typeof fn === 'function') fn();
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 18. App Initialization
+  // --------------------------------------------------------------------------
+
+
+  function getOrCreateUserSessionId() {
+    try {
+      let sid = localStorage.getItem(STORAGE_KEYS.SESSION_ID);
+      if (!sid || typeof sid !== 'string' || sid.length < 6) {
+        sid = 'farmer_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+        localStorage.setItem(STORAGE_KEYS.SESSION_ID, sid);
+      }
+      return sid;
+    } catch (_) {
+      return 'farmer_guest_session';
+    }
+  }
+
+  function getSavedFontPx() {
+    const raw = Number(localStorage.getItem(STORAGE_KEYS.FONT_PX));
+    if (!Number.isNaN(raw) && raw >= 11 && raw <= 22) {
+      return raw;
+    }
+    return 13.5;
+  }
+
+  function applyFontScalePx(pxVal) {
+    const clamped = Math.min(22, Math.max(11, Number(pxVal) || 13.5));
+    document.documentElement.style.setProperty('--app-font-scale', `${clamped}px`);
+    try {
+      localStorage.setItem(STORAGE_KEYS.FONT_PX, String(clamped));
+    } catch (_) {}
+    const pct = Math.round((clamped / 13.5) * 100);
+    const badge = document.getElementById('fontScaleBadge');
+    if (badge) badge.textContent = `${pct}%`;
+  }
+
+  function init() {
+    applyFontScalePx(getSavedFontPx());
+    bindEvents();
+    renderGovernorateGrid();
+    renderVarietyChipsForCrop('tomato');
+    renderCropAndAlerts();
+    renderLogScreen();
+    renderChatHistory();
+
+    if (state.location) {
+      renderWeatherUI();
+    }
+
+    runSplashAndStartupFlow();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

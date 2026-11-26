@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F1E26" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="المستشار الزراعي الذكي للزراعة المكشوفة (طماطم وبطاطس) في اليمن - طقس حي، تنبيهات استباقية، تشخيص ذكي، وسجل أمان غذائي." />
+  <title>المستشار الزراعي الذكي</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ===================================================================== -->
+    <!-- SPLASH SCREEN (1.5s Native Launch Experience)                         -->
+    <!-- ===================================================================== -->
+    <div id="splashScreen" class="splash-screen" role="status" aria-label="جاري تحميل المستشار الزراعي الذكي">
+      <div class="splash-center">
+        <div class="splash-logo-anim">
+          <svg width="76" height="76" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="40" height="40" rx="13" fill="#162933" />
+            <rect x="0.75" y="0.75" width="38.5" height="38.5" rx="12.25" stroke="#2E806B" stroke-opacity="0.7" stroke-width="1.5" />
+            <path d="M20 31V18" stroke="#EDF1F2" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M20 22C14.5 22 11 18.2 11 13C16.2 13 20 16.5 20 22Z" fill="#2E806B" />
+            <path d="M20 19C25.2 19 29 15.4 29 10.5C23.8 10.5 20 13.8 20 19Z" fill="#DF7A35" />
+            <circle cx="20" cy="31" r="2" fill="#EDF1F2" />
+          </svg>
+        </div>
+        <h2 class="splash-title">المستشار الزراعي الذكي</h2>
+        <p class="splash-subtitle">رفيقك الذكي لزراعة الطماطم والبطاطس في اليمن</p>
+      </div>
+
+      <div class="splash-loader-wrap">
+        <div class="splash-progress-track">
+          <div class="splash-progress-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SWIPEABLE ONBOARDING CAROUSEL (Full-Width Centered, 3 Slides)         -->
+    <!-- ===================================================================== -->
+    <div id="onboardingOverlay" class="onboarding-overlay hidden" role="dialog" aria-modal="true" aria-label="جولة تعريفية بالتطبيق">
+      <div class="onboarding-top">
+        <span class="onboarding-step-label" id="onboardingStepLabel">1 من 3</span>
+        <button type="button" id="skipOnboardingBtn" class="onboarding-skip-btn">تخطي</button>
+      </div>
+
+      <div id="onboardingViewport" class="onboarding-viewport">
+        <div id="onboardingTrack" class="onboarding-track">
+          <!-- Slide 1 -->
+          <article class="onboarding-slide" data-slide-index="0">
+            <div class="onboarding-art">
+              <svg width="132" height="132" viewBox="0 0 140 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="70" cy="70" r="62" fill="#236454" fill-opacity="0.08" />
+                <circle cx="96" cy="42" r="14" fill="#DF7A35" fill-opacity="0.22" />
+                <circle cx="96" cy="42" r="8" fill="#DF7A35" />
+                <path d="M70 104V58" stroke="#236454" stroke-width="4.5" stroke-linecap="round" />
+                <path d="M70 74C52 74 41 62 41 44C58 44 70 55 70 74Z" fill="#236454" />
+                <path d="M70 64C87 64 99 53 99 36C82 36 70 47 70 64Z" fill="#2E806B" />
+                <path d="M44 104H96" stroke="#0F1E26" stroke-width="4" stroke-linecap="round" />
+              </svg>
+            </div>
+            <h3 class="onboarding-title">رصد الطقس وعمر المحصول</h3>
+            <p class="onboarding-desc">
+              راقب حقلك بدقة — يربط التطبيق موقع مزرعتك بالطقس الحي ويحسب عمر الطماطم أو البطاطس تلقائياً لينبهك قبل الصقيع وموجات الحر.
+            </p>
+          </article>
+
+          <!-- Slide 2 -->
+          <article class="onboarding-slide" data-slide-index="1">
+            <div class="onboarding-art">
+              <svg width="132" height="132" viewBox="0 0 140 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="70" cy="70" r="62" fill="#DF7A35" fill-opacity="0.09" />
+                <rect x="34" y="38" width="72" height="54" rx="16" fill="#0F1E26" />
+                <path d="M52 92L42 104V92H52Z" fill="#0F1E26" />
+                <circle cx="56" cy="65" r="10" fill="#2E806B" />
+                <path d="M74 58H94M74 68H88" stroke="#EDF1F2" stroke-width="3.5" stroke-linecap="round" />
+                <circle cx="98" cy="40" r="13" fill="#DF7A35" />
+                <path d="M98 34V46M92 40H104" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
+              </svg>
+            </div>
+            <h3 class="onboarding-title">تشخيص ذكي بالصوت والصورة</h3>
+            <p class="onboarding-desc">
+              تحدث بلهجتك أو صوّر الورقة — اشرح المشكلة بصوتك أو ارفع صورة للنبات المصاب ليحدد لك المستشار السبب وطرق الوقاية أولاً.
+            </p>
+          </article>
+
+          <!-- Slide 3 -->
+          <article class="onboarding-slide" data-slide-index="2">
+            <div class="onboarding-art">
+              <svg width="132" height="132" viewBox="0 0 140 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="70" cy="70" r="62" fill="#236454" fill-opacity="0.08" />
+                <rect x="40" y="30" width="60" height="78" rx="14" fill="#FFFFFF" stroke="#236454" stroke-width="3.5" />
+                <path d="M54 52H86M54 66H78" stroke="#0F1E26" stroke-width="3.5" stroke-linecap="round" />
+                <circle cx="88" cy="88" r="18" fill="#236454" />
+                <path d="M81 88L86 93L96 83" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <h3 class="onboarding-title">السجل الزراعي وفترة الأمان</h3>
+            <p class="onboarding-desc">
+              احمِ محصولك والمستهلك — وثّق عمليات الرش والتسميد والري، وسيحسب لك عدّاد فترة الأمان موعد القطف الآمن تلقائياً.
+            </p>
+          </article>
+        </div>
+      </div>
+
+      <div class="onboarding-footer">
+        <div id="onboardingDots" class="onboarding-dots" aria-hidden="true">
+          <span class="ob-dot active"></span>
+          <span class="ob-dot"></span>
+          <span class="ob-dot"></span>
+        </div>
+        <button type="button" id="onboardingNextBtn" class="btn btn-primary btn-block">
+          <span>التالي</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TOP APP BAR (58px Fixed Height)                                       -->
+    <!-- ===================================================================== -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <div class="brand-logo-wrap" aria-hidden="true">
+          <svg id="brandLogoSvg" width="26" height="26" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="40" height="40" rx="12" fill="#162933" />
+            <rect x="0.75" y="0.75" width="38.5" height="38.5" rx="11.25" stroke="#2E806B" stroke-opacity="0.55" stroke-width="1.5" />
+            <path d="M20 31V18" stroke="#EDF1F2" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M20 22C14.5 22 11 18.2 11 13C16.2 13 20 16.5 20 22Z" fill="#2E806B" />
+            <path d="M20 19C25.2 19 29 15.4 29 10.5C23.8 10.5 20 13.8 20 19Z" fill="#DF7A35" />
+            <circle cx="20" cy="31" r="2" fill="#EDF1F2" />
+          </svg>
+        </div>
+        <h1 class="app-title">المستشار الزراعي الذكي</h1>
+      </div>
+
+      <div class="header-actions">
+                <button type="button" id="openFontSettingsBtn" class="header-guide-btn" aria-label="إعدادات حجم الخط">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V4h16v3" />
+            <path d="M9 20h6" />
+            <path d="M12 4v16" />
+          </svg>
+        </button>
+
+        <button type="button" id="reopenOnboardingBtn" class="header-guide-btn" aria-label="عرض الدليل التعريفي">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </button>
+
+        <button type="button" id="locationPillBtn" class="location-pill" aria-label="تغيير الموقع الجغرافي">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10Z" />
+            <circle cx="12" cy="11" r="2.2" />
+          </svg>
+          <span id="headerLocationName">جاري التحديد</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- MAIN 3-SCREEN VIEWPORT                                                -->
+    <!-- ===================================================================== -->
+    <main class="views-container">
+      <!-- SCREEN 1: MY FARM & LIVE WEATHER -->
+      <section id="view-farm" class="view-screen active" data-view="farm">
+        <div class="hero-backdrop">
+          <div class="hero-top-row">
+            <div class="hero-location-meta">
+              <span class="hero-eyebrow">الرصد المناخي الحي</span>
+              <h2 id="weatherRegionTitle" class="hero-region">بانتظار تحديد المنطقة</h2>
+              <p id="weatherConditionDesc" class="hero-condition">يرجى السماح بالموقع أو اختيار المحافظة</p>
+            </div>
+            <button type="button" id="refreshWeatherBtn" class="hero-action-chip" aria-label="تحديث الطقس">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+              <span>تحديث</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="screen-body">
+          <article id="weatherHeroCard" class="card weather-card">
+            <div class="weather-grid">
+              <div class="weather-metric">
+                <div class="metric-icon-box icon-sun">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                  </svg>
+                </div>
+                <span class="metric-label">الحرارة الآن</span>
+                <strong id="weatherTemp" class="metric-value">--°</strong>
+              </div>
+
+              <div class="weather-metric">
+                <div class="metric-icon-box icon-humidity">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+                  </svg>
+                </div>
+                <span class="metric-label">الرطوبة</span>
+                <strong id="weatherHumidity" class="metric-value">--%</strong>
+              </div>
+
+              <div class="weather-metric">
+                <div class="metric-icon-box icon-wind">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2" />
+                    <path d="M9.6 4.6A2 2 0 1 1 11 8H2" />
+                    <path d="M12.6 19.4A2 2 0 1 0 14 16H2" />
+                  </svg>
+                </div>
+                <span class="metric-label">الرياح</span>
+                <strong id="weatherWind" class="metric-value">-- كم/س</strong>
+              </div>
+
+              <div class="weather-metric">
+                <div class="metric-icon-box icon-frost">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="2" y1="12" x2="22" y2="12" />
+                    <line x1="12" y1="2" x2="12" y2="22" />
+                    <path d="m20 16-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4" />
+                  </svg>
+                </div>
+                <span class="metric-label">صغرى الليلة</span>
+                <strong id="weatherMinTemp" class="metric-value">--°</strong>
+              </div>
+            </div>
+          </article>
+
+          <!-- EMPTY STATE (Shown when no crop is added yet) -->
+          <article id="emptyCropState" class="card empty-state-card">
+            <div class="empty-illustration">
+              <svg width="56" height="56" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="64" height="64" rx="20" fill="#236454" fill-opacity="0.1" />
+                <path d="M32 48V28" stroke="#236454" stroke-width="3" stroke-linecap="round" />
+                <path d="M32 34C23.5 34 18 28.5 18 20.5C26 20.5 32 26 32 34Z" fill="#236454" />
+                <path d="M32 29C40 29 46 23.5 46 16C38 16 32 21.5 32 29Z" fill="#DF7A35" />
+                <path d="M21 48H43" stroke="#236454" stroke-width="3" stroke-linecap="round" />
+              </svg>
+            </div>
+            <h3 class="card-title">ابدأ بمراقبة حقلك المكشوف</h3>
+            <p class="body-text muted-text">
+              أضف محصول الطماطم أو البطاطس لربط عمر النبات بالطقس الحي في منطقتك والحصول على تنبيهات الصقيع والآفات ومتابعة فترة أمان المبيدات.
+            </p>
+            <button type="button" id="openAddCropBtn" class="btn btn-primary btn-block">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>إضافة محصول للمراقبة</span>
+            </button>
+          </article>
+
+          <!-- ACTIVE CROP DASHBOARD (Hidden until user saves a crop) -->
+          <div id="activeCropDashboard" class="dashboard-stack hidden">
+            <div id="phiBanner" class="phi-banner phi-safe" role="status">
+              <div id="phiBannerIcon" class="phi-icon-wrap">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                  <polyline points="22 4 12 14.01 9 11.01" />
+                </svg>
+              </div>
+              <div class="phi-content">
+                <strong id="phiBannerTitle" class="phi-title">المحصول آمن للحصاد</strong>
+                <span id="phiBannerSub" class="phi-sub">لا توجد فترة تحريم نشطة لأي مبيد مرشوش</span>
+              </div>
+            </div>
+
+            <article id="cropProfileCard" class="card crop-card">
+              <div class="crop-card-header">
+                <div class="crop-identity">
+                  <div id="cropIconBox" class="crop-avatar"></div>
+                  <div class="crop-title-meta">
+                    <h3 id="cropTitleText" class="card-title">طماطم</h3>
+                    <div class="badge-row">
+                      <span id="cropVarietyBadge" class="badge badge-neutral">هجين 448</span>
+                      <span id="cropAreaBadge" class="badge badge-green">10 لبنة</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="crop-card-actions">
+                  <button type="button" id="editCropBtn" class="icon-btn-soft" aria-label="تعديل بيانات المحصول">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 20h9" />
+                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                    </svg>
+                  </button>
+                  <button type="button" id="deleteCropBtn" class="icon-btn-soft icon-btn-danger" aria-label="حذف المحصول">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="crop-stage-strip">
+                <div class="stage-stat">
+                  <span class="sub-label">عمر النبات</span>
+                  <strong id="cropAgeDays" class="stage-stat-val">0 يوم</strong>
+                </div>
+                <div class="stage-divider"></div>
+                <div class="stage-stat stage-stat-wide">
+                  <span class="sub-label">المرحلة الفسيولوجية</span>
+                  <strong id="cropStageName" class="stage-stat-val">التأسيس والتجذير</strong>
+                </div>
+              </div>
+
+              <div id="cropSoilWaterTags" class="field-tags-row"></div>
+
+              <div class="recommendations-box">
+                <h4 class="section-mini-title">توصيات المرحلة الحالية</h4>
+                <ul id="cropStageAdviceList" class="advice-list"></ul>
+              </div>
+            </article>
+
+            <article id="proactiveAlertsCard" class="card alerts-card">
+              <div class="card-header-inline">
+                <div class="header-with-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#DF7A35" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                  <h3 class="card-title">التنبيهات الاستباقية للحقل</h3>
+                </div>
+                <span id="alertsCountBadge" class="badge badge-amber">0</span>
+              </div>
+              <div id="proactiveAlertsList" class="alerts-stack"></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: SMART ADVISOR CHAT -->
+      <section id="view-chat" class="view-screen" data-view="chat">
+        <div class="chat-layout">
+          <div id="chatMessagesList" class="chat-messages">
+            <div class="chat-welcome-card">
+              <div class="welcome-badge">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#236454" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22V12" />
+                  <path d="M12 15c-4.5 0-8-3-8-7.5C8.5 7.5 12 10.5 12 15Z" />
+                  <path d="M12 12c4.5 0 8-3 8-7.5C15.5 4.5 12 7.5 12 12Z" />
+                </svg>
+                <span>مختص بالزراعة المكشوفة في اليمن</span>
+              </div>
+              <h3 class="card-title">أهلاً بك في المستشار الزراعي</h3>
+              <p class="body-text muted-text">
+                صف الأعراض بلهجتك اليمنية أو أرسل صورة واضحة لورقة الطماطم أو البطاطس، وسأعطيك التشخيص وبرنامج المعالجة المتوافق مع طقس منطقتك.
+              </p>
+            </div>
+          </div>
+
+          <div class="chat-dock">
+            <div id="dialectBanner" class="dialect-banner hidden" role="status">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="16" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12.01" y2="8" />
+              </svg>
+              <span id="dialectBannerText"></span>
+            </div>
+
+            <div id="imagePreviewBar" class="image-preview-bar hidden">
+              <div class="preview-thumb-wrap">
+                <img id="imagePreviewThumb" src="" alt="معاينة صورة الورقة" />
+                <button type="button" id="removeImageBtn" class="remove-thumb-btn" aria-label="حذف الصورة">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
+              <div class="preview-meta">
+                <span class="form-label">صورة مضغوطة جاهزة للرفع</span>
+                <span id="compressedSizeLabel" class="sub-label">أقل من 200 كيلوبايت</span>
+              </div>
+            </div>
+
+            <div id="quickChipsRow" class="quick-chips-scroll">
+              <button type="button" class="quick-chip" data-prompt="ما علاج اللفحة المتأخرة في الطماطم والبطاطس؟">علاج اللفحة</button>
+              <button type="button" class="quick-chip" data-prompt="كيف أحمي محصولي من الصقيع والضريب الليلة؟">الوقاية من الصقيع</button>
+              <button type="button" class="quick-chip" data-prompt="أوراق الطماطم تلتف وتصفر مع وجود دبس، ما الحل؟">التفاف الأوراق والدبس</button>
+              <button type="button" class="quick-chip" data-prompt="ما أفضل برنامج تسميد لمرحلة التزهير وتحجيم الدرنات؟">تسميد التحجيم</button>
+              <button type="button" class="quick-chip" data-prompt="كيف أتعامل مع ملوحة ماء الري في الحقل؟">علاج الملوحة</button>
+            </div>
+
+            <form id="chatInputForm" class="chat-input-bar" autocomplete="off">
+              <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" />
+
+              <button type="button" id="cameraBtn" class="chat-tool-btn" aria-label="تصوير أو رفع ورقة مصابة">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+              </button>
+
+              <button type="button" id="micBtn" class="chat-tool-btn" aria-label="تسجيل صوتي باللهجة اليمنية">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
+                </svg>
+              </button>
+
+              <textarea id="chatTextInput" rows="1" placeholder="اكتب سؤالك الزراعي هنا..."></textarea>
+
+              <button type="submit" id="sendChatBtn" class="chat-send-btn" aria-label="إرسال">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="2" x2="11" y2="13" />
+                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                </svg>
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 3: SEASONAL AGRICULTURAL LOG -->
+      <section id="view-log" class="view-screen" data-view="log">
+        <div class="screen-body">
+          <div class="log-top-bar">
+            <div>
+              <h2 class="card-title">السجل الزراعي الموسمي</h2>
+              <p class="sub-label">توثيق الرش والتسميد والري وفترة الأمان</p>
+            </div>
+            <button type="button" id="exportCsvBtn" class="btn btn-outline-sm">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>تصدير CSV</span>
+            </button>
+          </div>
+
+          <!-- Guard Card Shown When NO Crop Is Added Yet -->
+          <article id="logNoCropGuard" class="card empty-state-card">
+            <div class="empty-illustration">
+              <svg width="54" height="54" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="64" height="64" rx="20" fill="#DF7A35" fill-opacity="0.12" />
+                <path d="M32 46V26" stroke="#236454" stroke-width="3" stroke-linecap="round" />
+                <path d="M32 32C24 32 19 27 19 19.5C26.5 19.5 32 24.5 32 32Z" fill="#236454" />
+                <path d="M32 27C39.5 27 45 22 45 15C37.5 15 32 20 32 27Z" fill="#DF7A35" />
+                <path d="M22 46H42" stroke="#0F1E26" stroke-width="3" stroke-linecap="round" />
+              </svg>
+            </div>
+            <h3 class="card-title">أضف محصولاً أولاً لتفعيل السجل</h3>
+            <p class="body-text muted-text">
+              لا يمكن تسجيل عمليات الرش أو التسميد أو السقيا قبل إضافة محصول الطماطم أو البطاطس لمراقبته في حقلك.
+            </p>
+            <button type="button" id="logGoAddCropBtn" class="btn btn-primary btn-block">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>إضافة محصول للمراقبة</span>
+            </button>
+          </article>
+
+          <!-- Active Log Controls (Shown Only After Crop Is Added) -->
+          <div id="logActiveSection" class="dashboard-stack hidden">
+            <button type="button" id="openAddLogBtn" class="btn btn-primary btn-block">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>إضافة عملية</span>
+            </button>
+
+            <div id="logSummaryStrip" class="log-summary-grid">
+              <div class="summary-mini-card">
+                <span class="sub-label">إجمالي العمليات</span>
+                <strong id="totalOpsCount" class="summary-num">0</strong>
+              </div>
+              <div class="summary-mini-card">
+                <span class="sub-label">حالة الأمان الغذائي</span>
+                <strong id="logPhiStatusText" class="summary-num text-green">آمن</strong>
+              </div>
+            </div>
+
+            <div id="logTimelineList" class="timeline-stack"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar (66px + safe-area-inset-bottom, 3 Tabs + Sliding Pill) -->
+    <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+      <div class="bottom-nav-inner">
+        <div id="navActivePill" class="nav-active-pill" aria-hidden="true"></div>
+
+        <button type="button" class="nav-tab active" data-tab="farm">
+          <span class="nav-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22V12" />
+              <path d="M12 15c-4.5 0-8-3-8-7.5C8.5 7.5 12 10.5 12 15Z" />
+              <path d="M12 12c4.5 0 8-3 8-7.5C15.5 4.5 12 7.5 12 12Z" />
+            </svg>
+          </span>
+          <span class="nav-label">مزرعتي والطقس</span>
+        </button>
+
+        <button type="button" class="nav-tab" data-tab="chat">
+          <span class="nav-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              <path d="M8 10h8M8 14h5" />
+            </svg>
+          </span>
+          <span class="nav-label">المستشار الذكي</span>
+        </button>
+
+        <button type="button" class="nav-tab" data-tab="log">
+          <span class="nav-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+          </span>
+          <span class="nav-label">السجل الزراعي</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- CENTERED VOICE RECORDING MODAL (Deduplicated Continuous Speech)       -->
+    <!-- ===================================================================== -->
+    <div id="voiceModal" class="voice-modal hidden" role="dialog" aria-modal="true" aria-labelledby="voiceModalTitle">
+      <div class="voice-modal-card">
+        <div class="voice-modal-header">
+          <div class="voice-pulse-ring" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+              <line x1="8" y1="23" x2="16" y2="23" />
+            </svg>
+          </div>
+          <h3 id="voiceModalTitle" class="voice-status-title">جاري الاستماع... تحدث بلهجتك</h3>
+        </div>
+
+        <div id="voiceTranscriptBox" class="voice-transcript-box" aria-live="polite">
+          <span class="voice-placeholder">ابدأ الكلام وسيظهر النص هنا مباشرة...</span>
+        </div>
+
+        <div class="voice-modal-actions">
+          <button type="button" id="stopVoiceBtn" class="btn btn-danger voice-stop-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="5" y="5" width="14" height="14" rx="2.5" />
+            </svg>
+            <span>إيقاف التسجيل</span>
+          </button>
+          <button type="button" id="cancelVoiceBtn" class="btn btn-neutral voice-cancel-btn">
+            <span>إلغاء</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- CUSTOM IN-APP BOTTOM SHEETS & PICKERS (ZERO BROWSER POPUPS)           -->
+    <!-- ===================================================================== -->
+    <div id="sheetBackdrop" class="sheet-backdrop hidden"></div>
+
+    <!-- 1. Location Selector Bottom Sheet -->
+    <div id="locationSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="locationSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="locationSheetTitle" class="card-title">تحديد موقع الحقل</h3>
+        <button type="button" class="sheet-close-btn" data-close-sheet="locationSheet" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-body">
+        <button type="button" id="detectGpsBtn" class="btn btn-primary btn-block">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 11 22 2 13 21 11 13 3 11" />
+          </svg>
+          <span>تحديد موقعي تلقائياً</span>
+        </button>
+
+        <div class="divider-label">
+          <span>أو اختر المحافظة اليمنية يدوياً</span>
+        </div>
+
+        <div id="governorateGrid" class="gov-grid"></div>
+      </div>
+    </div>
+
+    <!-- 2. Add / Edit Crop Bottom Sheet -->
+    <div id="addCropSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="addCropSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="addCropSheetTitle" class="card-title">إضافة محصول للمراقبة</h3>
+        <button type="button" class="sheet-close-btn" data-close-sheet="addCropSheet" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="cropForm" class="sheet-body form-stack">
+        <!-- 1. Crop Selection (Visual Cards) -->
+        <div class="form-group">
+          <label class="form-label">1. اختر المحصول المكشوف</label>
+          <div class="crop-choice-grid">
+            <label class="visual-choice-card">
+              <input type="radio" name="cropType" value="tomato" checked />
+              <div class="choice-card-inner">
+                <div class="choice-svg tomato-tint">
+                  <svg width="32" height="32" viewBox="0 0 36 36" fill="none">
+                    <circle cx="18" cy="20" r="11" fill="#C93B2B" />
+                    <path d="M18 9C16 6 12 6 10 8C13 9 15 10 18 11C21 10 23 9 26 8C24 6 20 6 18 9Z" fill="#236454" />
+                    <path d="M18 6V11" stroke="#236454" stroke-width="2" stroke-linecap="round" />
+                  </svg>
+                </div>
+                <strong>طماطم</strong>
+                <span class="sub-label">زراعة مكشوفة</span>
+              </div>
+            </label>
+
+            <label class="visual-choice-card">
+              <input type="radio" name="cropType" value="potato" />
+              <div class="choice-card-inner">
+                <div class="choice-svg potato-tint">
+                  <svg width="32" height="32" viewBox="0 0 36 36" fill="none">
+                    <path d="M10 19C9 13 14 9 20 10C26 11 29 16 27 22C25 27 18 28 13 26C10 24.5 10.5 22 10 19Z" fill="#DF7A35" />
+                    <circle cx="16" cy="16" r="1.2" fill="#8C4718" />
+                    <circle cx="22" cy="19" r="1.2" fill="#8C4718" />
+                    <circle cx="18" cy="23" r="1.1" fill="#8C4718" />
+                  </svg>
+                </div>
+                <strong>بطاطس</strong>
+                <span class="sub-label">درنات مكشوفة</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- 2. Commercial Variety -->
+        <div class="form-group">
+          <label for="cropVarietyInput" class="form-label">2. الصنف التجاري</label>
+          <input type="text" id="cropVarietyInput" class="form-control" placeholder="مثل: هجين 448 أو إليسا" required />
+          <div id="varietyChipsContainer" class="quick-variety-row"></div>
+        </div>
+
+        <!-- 3 & 4. In-App Custom Date Picker + Field Area in Libna -->
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label">3. تاريخ الزراعة / الشتل</label>
+            <input type="hidden" id="cropDateInput" required />
+            <button type="button" id="cropDateTriggerBtn" class="custom-picker-btn" aria-label="اختيار تاريخ الزراعة">
+              <span id="cropDateDisplay">اختر التاريخ</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="form-group">
+            <label for="cropAreaInput" class="form-label">4. مساحة الحقل (باللبنة)</label>
+            <input type="number" id="cropAreaInput" class="form-control" min="0.5" step="0.5" placeholder="مثال: 15" required />
+          </div>
+        </div>
+
+        <!-- 5. Soil Type -->
+        <div class="form-group">
+          <label class="form-label">5. نوع التربة</label>
+          <div class="segmented-group">
+            <label class="seg-pill">
+              <input type="radio" name="soilType" value="طينية" />
+              <span>طينية</span>
+            </label>
+            <label class="seg-pill">
+              <input type="radio" name="soilType" value="رملية" />
+              <span>رملية</span>
+            </label>
+            <label class="seg-pill">
+              <input type="radio" name="soilType" value="مزيجية" checked />
+              <span>مزيجية</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 6. Irrigation System -->
+        <div class="form-group">
+          <label class="form-label">6. نظام الري</label>
+          <div class="segmented-group">
+            <label class="seg-pill">
+              <input type="radio" name="irrigationType" value="تنقيط" checked />
+              <span>تنقيط</span>
+            </label>
+            <label class="seg-pill">
+              <input type="radio" name="irrigationType" value="غمر" />
+              <span>غمر</span>
+            </label>
+            <label class="seg-pill">
+              <input type="radio" name="irrigationType" value="رش" />
+              <span>رش</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 7. Salinity Switch -->
+        <div class="switch-card">
+          <div class="switch-text">
+            <label for="cropSalinityToggle" class="form-label no-margin">7. هل توجد ملوحة في الماء أو التربة؟</label>
+            <span id="salinityStatusLabel" class="sub-label">لا توجد ملوحة ملحوظة</span>
+          </div>
+          <label class="custom-switch">
+            <input type="checkbox" id="cropSalinityToggle" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <button type="submit" id="saveCropBtn" class="btn btn-primary btn-block">
+          <span>حفظ وبدء المراقبة</span>
+        </button>
+      </form>
+    </div>
+
+    <!-- 3. Add Agricultural Operation Bottom Sheet (Zero Native <select> or <input type="date">) -->
+    <div id="addLogSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="addLogSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="addLogSheetTitle" class="card-title">تسجيل عملية زراعية</h3>
+        <button type="button" class="sheet-close-btn" data-close-sheet="addLogSheet" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="logForm" class="sheet-body form-stack">
+        <!-- Operation Category Selector -->
+        <div class="op-type-grid">
+          <label class="op-type-pill">
+            <input type="radio" name="opCategory" value="pesticide" checked />
+            <div class="op-pill-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 2v4M14 2v4M8 6h8l2 4v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V10l2-4z" />
+                <path d="M18 11h3M18 14h2" />
+              </svg>
+              <span>رش مبيد</span>
+            </div>
+          </label>
+
+          <label class="op-type-pill">
+            <input type="radio" name="opCategory" value="fertilizer" />
+            <div class="op-pill-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22V12" />
+                <path d="M12 12c-4 0-7-2.5-7-6.5 4 0 7 2.5 7 6.5Z" />
+                <path d="M12 12c4 0 7-2.5 7-6.5-4 0-7 2.5-7 6.5Z" />
+                <circle cx="7" cy="19" r="1.5" />
+                <circle cx="17" cy="19" r="1.5" />
+              </svg>
+              <span>تسميد</span>
+            </div>
+          </label>
+
+          <label class="op-type-pill">
+            <input type="radio" name="opCategory" value="irrigation" />
+            <div class="op-pill-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+              </svg>
+              <span>ري (سقيا)</span>
+            </div>
+          </label>
+
+          <label class="op-type-pill">
+            <input type="radio" name="opCategory" value="field" />
+            <div class="op-pill-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+              </svg>
+              <span>عملية حقلية</span>
+            </div>
+          </label>
+        </div>
+
+        <!-- 1. Pesticide Fields (Custom In-App Option Picker) -->
+        <div id="logFields-pesticide" class="dynamic-op-fields form-stack">
+          <div class="form-group">
+            <label class="form-label">المبيد / المرض المستهدف</label>
+            <input type="hidden" id="pesticideNameValue" value="مبيد فطري للندوة المتأخرة (مانكوزيب / ميتالاكسيل)" />
+            <button type="button" class="custom-picker-btn" data-open-option-picker="pesticide">
+              <span id="pesticideNameDisplay">مبيد فطري للندوة المتأخرة (مانكوزيب / ميتالاكسيل)</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="form-group">
+            <label for="phiDaysInput" class="form-label">فترة الأمان قبل الحصاد (PHI بالأيام)</label>
+            <input type="number" id="phiDaysInput" class="form-control" min="0" max="60" value="7" required />
+            <div class="quick-variety-row">
+              <button type="button" class="mini-pill-btn" data-phi="3">3 أيام</button>
+              <button type="button" class="mini-pill-btn" data-phi="7">7 أيام</button>
+              <button type="button" class="mini-pill-btn" data-phi="14">14 يوماً</button>
+              <button type="button" class="mini-pill-btn" data-phi="21">21 يوماً</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Fertilizer Fields (Custom In-App Option Picker) -->
+        <div id="logFields-fertilizer" class="dynamic-op-fields form-stack hidden">
+          <div class="form-group">
+            <label class="form-label">نوع السماد</label>
+            <input type="hidden" id="fertilizerTypeValue" value="السماد الأبيض يوريا" />
+            <button type="button" class="custom-picker-btn" data-open-option-picker="fertilizer">
+              <span id="fertilizerTypeDisplay">السماد الأبيض يوريا</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="form-group">
+            <label for="fertilizerQtyInput" class="form-label">الكمية المضافة</label>
+            <input type="text" id="fertilizerQtyInput" class="form-control" placeholder="مثال: 2 كجم لكل 10 لبن" />
+          </div>
+        </div>
+
+        <!-- 3. Irrigation Fields -->
+        <div id="logFields-irrigation" class="dynamic-op-fields form-stack hidden">
+          <div class="form-group">
+            <label class="form-label">حالة رطوبة التربة قبل الري</label>
+            <div class="segmented-group">
+              <label class="seg-pill">
+                <input type="radio" name="soilMoisture" value="جافة" checked />
+                <span>جافة</span>
+              </label>
+              <label class="seg-pill">
+                <input type="radio" name="soilMoisture" value="متوسطة" />
+                <span>متوسطة</span>
+              </label>
+              <label class="seg-pill">
+                <input type="radio" name="soilMoisture" value="رطبة" />
+                <span>رطبة</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="irrigationAmountInput" class="form-label">مدة / كمية الري</label>
+            <input type="text" id="irrigationAmountInput" class="form-control" placeholder="مثال: 45 دقيقة تنقيط صباحي" />
+          </div>
+        </div>
+
+        <!-- 4. Field Operation Fields (Custom In-App Option Picker) -->
+        <div id="logFields-field" class="dynamic-op-fields form-stack hidden">
+          <div class="form-group">
+            <label class="form-label">نوع العملية الحقلية</label>
+            <input type="hidden" id="fieldWorkValue" value="ترديم" />
+            <button type="button" class="custom-picker-btn" data-open-option-picker="fieldWork">
+              <span id="fieldWorkDisplay">ترديم</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- In-App Custom Date Picker for Log Date (Past & Today Only) -->
+        <div class="form-group">
+          <label class="form-label">تاريخ التنفيذ (اليوم أو تاريخ سابق)</label>
+          <input type="hidden" id="logDateInput" required />
+          <button type="button" id="logDateTriggerBtn" class="custom-picker-btn" aria-label="اختيار تاريخ التنفيذ">
+            <span id="logDateDisplay">اختر التاريخ</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="form-group">
+          <label for="logNotesInput" class="form-label">ملاحظات إضافية (اختياري)</label>
+          <input type="text" id="logNotesInput" class="form-control" placeholder="مثال: تم الرش في الصباح الباكر قبل اشتداد الرياح" />
+        </div>
+
+        <button type="submit" id="saveLogBtn" class="btn btn-primary btn-block">
+          <span>حفظ العملية في السجل</span>
+        </button>
+      </form>
+    </div>
+
+    <!-- 4. Custom In-App Option Selector Sheet (Replaces Native <select>) -->
+    <div id="customOptionSheet" class="bottom-sheet nested-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="customOptionSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="customOptionSheetTitle" class="card-title">اختر من القائمة</h3>
+        <button type="button" id="closeOptionSheetBtn" class="sheet-close-btn" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div id="customOptionList" class="sheet-body option-select-list"></div>
+    </div>
+
+    <!-- 5. Custom In-App Calendar Date Picker Sheet (Past & Today Only) -->
+    <div id="customDateSheet" class="bottom-sheet nested-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="customDateSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="customDateSheetTitle" class="card-title">اختيار التاريخ</h3>
+        <button type="button" id="closeDateSheetBtn" class="sheet-close-btn" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-body form-stack">
+        <!-- Quick Past/Today Shortcuts -->
+        <div class="quick-date-presets">
+          <button type="button" class="mini-pill-btn" data-date-offset="0">اليوم</button>
+          <button type="button" class="mini-pill-btn" data-date-offset="-1">أمس</button>
+          <button type="button" class="mini-pill-btn" data-date-offset="-3">قبل 3 أيام</button>
+          <button type="button" class="mini-pill-btn" data-date-offset="-7">قبل أسبوع</button>
+        </div>
+
+        <!-- Month Navigation Header -->
+        <div class="cal-nav-bar">
+          <button type="button" id="calPrevMonthBtn" class="icon-btn-soft" aria-label="الشهر السابق">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+          <strong id="calMonthYearLabel" class="cal-month-title">نوفمبر 2026</strong>
+          <button type="button" id="calNextMonthBtn" class="icon-btn-soft" aria-label="الشهر التالي">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Arabic Weekday Headers -->
+        <div class="cal-weekdays-grid" aria-hidden="true">
+          <span>ح</span>
+          <span>ن</span>
+          <span>ث</span>
+          <span>ر</span>
+          <span>خ</span>
+          <span>ج</span>
+          <span>س</span>
+        </div>
+
+        <!-- Days Grid -->
+        <div id="calDaysGrid" class="cal-days-grid"></div>
+
+        <p class="sub-label muted-text cal-note">مسموح باختيار تاريخ اليوم أو أي تاريخ سابق فقط.</p>
+      </div>
+    </div>
+
+    <!-- 6. Custom Confirmation Bottom Sheet -->
+    <div id="confirmSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="confirmTitle" class="card-title">تأكيد الإجراء</h3>
+        <button type="button" id="cancelConfirmBtn" class="sheet-close-btn" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="sheet-body form-stack">
+        <p id="confirmMessage" class="body-text">هل أنت متأكد من تنفيذ هذا الإجراء؟</p>
+        <div class="form-row-2">
+          <button type="button" id="cancelConfirmSecondaryBtn" class="btn btn-neutral">إلغاء</button>
+          <button type="button" id="confirmActionBtn" class="btn btn-danger">تأكيد الحذف</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. Font Size Settings Bottom Sheet -->
+    <div id="fontSizeSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="fontSizeSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="fontSizeSheetTitle" class="card-title">حجم خط التطبيق والمحادثة</h3>
+        <button type="button" class="sheet-close-btn" data-close-sheet="fontSizeSheet" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="sheet-body form-stack">
+        <p class="body-text muted-text">تحكم بحجم الخط في التطبيق والمحادثة ليكون واضحاً ومريحاً للقراءة.</p>
+        <div class="font-control-row">
+          <button type="button" id="fontDecreaseBtn" class="btn btn-neutral font-step-btn">تصغير الخط (أ-)</button>
+          <span id="fontScaleBadge" class="badge badge-green font-scale-pill">100%</span>
+          <button type="button" id="fontIncreaseBtn" class="btn btn-primary font-step-btn">تكبير الخط (أ+)</button>
+        </div>
+        <button type="button" id="fontResetBtn" class="btn btn-neutral btn-block">استعادة الحجم الافتراضي (100%)</button>
+      </div>
+    </div>
+
+    <!-- Custom Floating Toast Container -->
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
