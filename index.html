@@ -1168,7 +1168,7 @@
     </button>
 
     <!-- ===================================================================== -->
-    <!-- FULL-SCREEN LIVE VOICE + CAMERA STUDIO MODAL                          -->
+    <!-- FULL-SCREEN LIVE VOICE + CAMERA STUDIO MODAL (100% HANDS-FREE AUTO)   -->
     <!-- ===================================================================== -->
     <div id="liveStudioOverlay" class="live-studio-overlay hidden" role="dialog" aria-modal="true" aria-label="البث الزراعي المباشر">
       <div class="live-studio-top">
@@ -1176,7 +1176,7 @@
           <span class="live-dot-indicator"></span>
           <div>
             <strong class="live-studio-title">صديق المزارع — مباشر</strong>
-            <span id="liveStatusText" class="live-status-sub">جاهز — وجّه الكاميرا للنبات واضغط للتحدث</span>
+            <span id="liveStatusText" class="live-status-sub">جاري الاتصال بالبث المباشر...</span>
           </div>
         </div>
         <button type="button" id="closeLiveStudioBtn" class="live-icon-circle" aria-label="إنهاء الجلسة المباشرة">
@@ -1204,18 +1204,18 @@
         </div>
 
         <div id="liveAudioOrbWrap" class="live-orb-wrap">
-          <div id="liveVoiceOrb" class="live-voice-orb">
+          <div id="liveVoiceOrb" class="live-voice-orb listening">
             <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
               <path d="M20 31V18" stroke="#EDF1F2" stroke-width="2.5" stroke-linecap="round" />
               <path d="M20 22C14.5 22 11 18.2 11 13C16.2 13 20 16.5 20 22Z" fill="#2E806B" />
               <path d="M20 19C25.2 19 29 15.4 29 10.5C23.8 10.5 20 13.8 20 19Z" fill="#DF7A35" />
             </svg>
           </div>
-          <p class="live-orb-hint">افتح الكاميرا لتصوير الورقة أو الثمرة وتحدث مباشرة</p>
+          <p class="live-orb-hint">تحدث بحرية مباشرة — يستمع إليك الصديق الذكي تلقائياً ويرد ويناقشك</p>
         </div>
 
         <div id="liveCaptionBox" class="live-caption-box">
-          <span class="live-caption-placeholder">افتح الكاميرا وانقر على الورقة للتركيز عليها، أو اضغط «تحدث الآن» واسأل عن نباتك.</span>
+          <span class="live-caption-placeholder">تحدث الآن بصوتك مباشرة دون ضغط أي زر؛ يمكنك أيضاً فتح الكاميرا لتصوير النبات.</span>
         </div>
       </div>
 
@@ -1238,14 +1238,11 @@
           <span>تبديل</span>
         </button>
 
-        <button type="button" id="liveTalkBtn" class="live-talk-main-btn" aria-label="تحدث الآن">
-          <svg id="liveTalkIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-            <line x1="12" y1="19" x2="12" y2="23" />
-            <line x1="8" y1="23" x2="16" y2="23" />
-          </svg>
-          <span id="liveTalkLabel">تحدث الآن</span>
+        <button type="button" id="liveMuteBtn" class="live-auto-pill-btn" aria-label="كتم أو تشغيل الميكروفون">
+          <div id="liveAutoWave" class="live-mini-eq" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <span id="liveMuteLabel">يستمع تلقائياً</span>
         </button>
 
         <button type="button" id="liveEndCallBtn" class="live-ctrl-btn live-ctrl-end" aria-label="إنهاء">

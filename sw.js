@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sadiq-almuzarea-v14-shell';
+const CACHE_NAME = 'sadiq-almuzarea-v15-shell';
 const APP_SHELL = [
   '/',
   '/index.html',

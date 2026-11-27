@@ -1205,6 +1205,87 @@ async function handleLiveTurnMode(res, apiKey, body, userSession, incomingContex
   });
 }
 
+
+// ============================================================================
+// Mode 3C: Real-Time Gemini Multimodal Live Session Bootstrap ('live_session')
+// Mints ephemeral token (if supported) or v1beta BidiGenerateContent WS config
+// with full farm context & Yemeni agricultural dialect system instruction
+// ============================================================================
+async function handleLiveSessionMode(res, apiKey, body, userSession, incomingContext) {
+  if (!apiKey) {
+    return res.status(200).json({
+      ok: false,
+      error: 'مفتاح الذكاء الاصطناعي غير مفعل حالياً.'
+    });
+  }
+
+  const catalog = await discoverAvailableModels(apiKey);
+  const liveModels = resolvePriorityModels(
+    catalog.liveModels,
+    LIVE_AUDIO_PATTERNS,
+    LIVE_AUDIO_STATIC,
+    4
+  );
+
+  const compactFarm = buildFarmContextSummary(userSession, incomingContext, true);
+
+  const liveSystemInstruction = [
+    'أنت "صديق المزارع الذكي"، مرشد زراعي ميداني مختص بزراعة الطماطم والبطاطس في اليمن، في مكالمة صوتية ومصوّرة حية ومباشرة مع المزارع.',
+    'قواعد الحوار المباشر:',
+    '1) استمع للمزارع تلقائياً وناقشه بود ووضوح واختصار (جملتان إلى ثلاث جمل قصيرة في كل رد) بلهجة عربية فصيحة سلسة ومفهومة للمزارع اليمني.',
+    '2) إذا أرسل المزارع لقطات كاميرا أو ركّز العدسة على النبات، اذكر بوضوح ما تراه في الصورة (مثلاً: أرى ورقة طماطم...) ثم شخص الحالة ووجّهه عملياً.',
+    '3) الوقاية قبل المبيد؛ الحالات الفسيولوجية لا تحتاج مبيداً؛ عند الحاجة لمبيد اذكر المادة الفعالة بالعربية وفترة الأمان ومنع خلط الكالسيوم مع الفوسفور أو الكبريت؛ يُمنع إعطاء جرعة تسميد رقمية ثابتة أو جدول ري ثابت.',
+    '4) افهم المصطلحات الزراعية اليمنية مثل: الحريق والحطام (اللفحة المتأخرة)، الغفان والملح (البياض الدقيقي)، الكافت (فيروس تجعد الأوراق)، الدبس (المن والذبابة البيضاء)، الترديم، الضريب (الصقيع)، اللبنة.',
+    '5) تحدث بالعربية فقط، ولا تذكر أي كلمات إنجليزية أو اسم أي نموذج أو شركة تقنية.',
+    `ملف حقل المزارع الحالي: ${JSON.stringify(compactFarm)}`
+  ].join('\n');
+
+  // Try minting a single-use short-lived Ephemeral Token via v1alpha/authTokens
+  let wsUrls = [];
+  let authMode = 'v1beta_key';
+  try {
+    const expireIso = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+    const tokenResp = await fetchWithTimeout(
+      'https://generativelanguage.googleapis.com/v1alpha/authTokens',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          uses: 3,
+          expireTime: expireIso
+        })
+      },
+      2600
+    );
+    if (tokenResp.ok) {
+      const tokenData = await tokenResp.json();
+      if (tokenData && tokenData.name) {
+        wsUrls.push(
+          `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(tokenData.name)}`
+        );
+        authMode = 'ephemeral_token';
+      }
+    }
+  } catch (_) {}
+
+  // Always include standard v1beta BidiGenerateContent endpoint as primary/fallback
+  wsUrls.push(
+    `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`
+  );
+
+  return res.status(200).json({
+    ok: true,
+    authMode,
+    wsUrls,
+    liveModels,
+    voiceName: 'Charon',
+    systemInstruction: liveSystemInstruction
+  });
+}
+
 // ============================================================================
 // Mode 4: Proactive Farm Insights
 // ============================================================================
@@ -1366,6 +1447,10 @@ export default async function handler(req, res) {
     const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 40 ? body.imageBase64 : null;
     const imageMimeType = body.imageMimeType || 'image/jpeg';
     const userSession = getUserSessionState(sessionId, incomingContext);
+
+    if (mode === 'live_session') {
+      return handleLiveSessionMode(res, apiKey, body, userSession, incomingContext);
+    }
 
     if (mode === 'live_vision_focus') {
       return handleLiveVisionFocusMode(res, apiKey, body, userSession, incomingContext);

@@ -4003,3 +4003,71 @@ body.chat-tab-active .live-fab-btn {
 
 .reticle-cross::before { top: 6px; left: 0; width: 14px; height: 1.5px; }
 .reticle-cross::after { left: 6px; top: 0; width: 1.5px; height: 14px; }
+
+
+/* ==========================================================================
+   V15 — Automatic Hands-Free Gemini Live Equalizer Pill & Mute State
+   ========================================================================== */
+.live-auto-pill-btn {
+  min-width: 0 !important;
+  min-height: 46px;
+  padding: 10px 16px !important;
+  border-radius: 999px;
+  border: 1.5px solid rgba(74, 210, 149, 0.45);
+  background: linear-gradient(135deg, rgba(35, 100, 84, 0.92) 0%, rgba(46, 128, 107, 0.92) 100%);
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 12.5px !important;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(35, 100, 84, 0.4);
+  transition: all 0.2s ease;
+}
+
+.live-auto-pill-btn.muted {
+  background: rgba(201, 59, 43, 0.25);
+  border-color: rgba(201, 59, 43, 0.65);
+  color: #FF9E94;
+  box-shadow: none;
+}
+
+.live-auto-pill-btn.ai-speaking {
+  border-color: #DF7A35;
+  background: linear-gradient(135deg, #162933 0%, #236454 100%);
+}
+
+.live-mini-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+
+.live-mini-eq span {
+  display: block;
+  width: 3px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: #4AD295;
+  animation: liveEqPulse 0.85s ease-in-out infinite;
+}
+
+.live-mini-eq span:nth-child(2) { animation-delay: 0.15s; }
+.live-mini-eq span:nth-child(3) { animation-delay: 0.3s; }
+.live-mini-eq span:nth-child(4) { animation-delay: 0.45s; }
+
+.live-auto-pill-btn.muted .live-mini-eq span {
+  animation: none;
+  height: 4px;
+  background-color: #FF9E94;
+}
+
+@keyframes liveEqPulse {
+  0%, 100% { height: 5px; }
+  50% { height: 16px; }
+}
