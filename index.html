@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="description" content="المستشار الزراعي الذكي للزراعة المكشوفة (طماطم وبطاطس) في اليمن - طقس حي، تنبيهات استباقية، تشخيص ذكي، وسجل أمان غذائي." />
+  <meta name="description" content="صديق المزارع الذكي للزراعة المكشوفة (طماطم وبطاطس) في اليمن - طقس حي، تنبيهات استباقية، تشخيص ذكي، وسجل أمان غذائي." />
   <title>صديق المزارع الذكي</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -19,7 +19,7 @@
     <!-- ===================================================================== -->
     <!-- SPLASH SCREEN (1.5s Native Launch Experience)                         -->
     <!-- ===================================================================== -->
-    <div id="splashScreen" class="splash-screen" role="status" aria-label="جاري تحميل المستشار الزراعي الذكي">
+    <div id="splashScreen" class="splash-screen" role="status" aria-label="جاري تحميل صديق المزارع الذكي">
       <div class="splash-center">
         <div class="splash-logo-anim">
           <svg width="76" height="76" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -281,6 +281,7 @@
               </div>
             </div>
 
+            <div class="farm-cards-grid">
             <article id="cropProfileCard" class="card crop-card">
               <div class="crop-card-header">
                 <div class="crop-identity">
@@ -331,19 +332,29 @@
             </article>
 
             <article id="proactiveAlertsCard" class="card alerts-card">
-              <div class="card-header-inline">
+              <div class="card-header-inline alerts-header-wrap">
                 <div class="header-with-icon">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#DF7A35" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                     <line x1="12" y1="9" x2="12" y2="13" />
                     <line x1="12" y1="17" x2="12.01" y2="17" />
                   </svg>
-                  <h3 class="card-title">التنبيهات الاستباقية للحقل</h3>
+                  <h3 class="card-title">التنبيهات والتنبؤات الذكية للحقل</h3>
                 </div>
-                <span id="alertsCountBadge" class="badge badge-amber">0</span>
+                <div class="alerts-header-actions">
+                  <button type="button" id="refreshAiInsightsBtn" class="mini-pill-btn ai-refresh-btn" aria-label="تحديث التحليل الذكي للحقل">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z" />
+                    </svg>
+                    <span>تحليل ذكي</span>
+                  </button>
+                  <span id="alertsCountBadge" class="badge badge-amber">0</span>
+                </div>
               </div>
+              <div id="aiFarmSummaryBanner" class="ai-summary-banner hidden" role="status"></div>
               <div id="proactiveAlertsList" class="alerts-stack"></div>
             </article>
+            </div>
           </div>
         </div>
       </section>
@@ -353,13 +364,22 @@
         <div class="chat-layout">
           <div id="chatMessagesList" class="chat-messages">
             <div class="chat-welcome-card">
-              <div class="welcome-badge">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#236454" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 22V12" />
-                  <path d="M12 15c-4.5 0-8-3-8-7.5C8.5 7.5 12 10.5 12 15Z" />
-                  <path d="M12 12c4.5 0 8-3 8-7.5C15.5 4.5 12 7.5 12 12Z" />
-                </svg>
-                <span>مختص بالزراعة المكشوفة في اليمن</span>
+              <div class="chat-welcome-top">
+                <div class="welcome-badge">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#236454" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22V12" />
+                    <path d="M12 15c-4.5 0-8-3-8-7.5C8.5 7.5 12 10.5 12 15Z" />
+                    <path d="M12 12c4.5 0 8-3 8-7.5C15.5 4.5 12 7.5 12 12Z" />
+                  </svg>
+                  <span>مختص بالزراعة المكشوفة في اليمن</span>
+                </div>
+                <button type="button" id="newChatBtn" class="mini-pill-btn new-chat-btn" aria-label="بدء محادثة جديدة">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                  <span>محادثة جديدة</span>
+                </button>
               </div>
               <h3 class="card-title">أهلاً بك في صديق المزارع الذكي</h3>
               <p class="body-text muted-text">
@@ -390,7 +410,7 @@
               </div>
               <div class="preview-meta">
                 <span class="form-label">صورة مضغوطة جاهزة للرفع</span>
-                <span id="compressedSizeLabel" class="sub-label">أقل من 200 كيلوبايت</span>
+                <span id="compressedSizeLabel" class="sub-label">جودة واضحة لفحص الصورة</span>
               </div>
             </div>
 
@@ -526,7 +546,7 @@
               <path d="M8 10h8M8 14h5" />
             </svg>
           </span>
-          <span class="nav-label">المستشار الذكي</span>
+          <span class="nav-label">الصديق الذكي</span>
         </button>
 
         <button type="button" class="nav-tab" data-tab="log">
@@ -1024,11 +1044,26 @@
         </button>
       </div>
       <div class="sheet-body form-stack">
-        <p class="body-text muted-text">تحكم بحجم الخط في التطبيق والمحادثة ليكون واضحاً ومريحاً للقراءة.</p>
+        <p class="body-text muted-text">كبّر حجم النصوص والأيقونات في كامل التطبيق والمحادثة من 100% حتى 500% لقراءة مريحة على أي شاشة.</p>
+        <div class="font-preview-box">
+          <span class="sub-label">معاينة مباشرة:</span>
+          <p class="body-text font-preview-sample">الطماطم بحالة جيدة — افحص رطوبة التربة قبل الري.</p>
+        </div>
+        <div class="font-slider-wrap">
+          <input type="range" id="fontRangeInput" class="font-range-slider" min="100" max="500" step="25" value="100" aria-label="شريط حجم الخط" />
+        </div>
+        <div class="font-presets-grid">
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="100">100%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="150">150%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="200">200%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="300">300%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="400">400%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="500">500%</button>
+        </div>
         <div class="font-control-row">
-          <button type="button" id="fontDecreaseBtn" class="btn btn-neutral font-step-btn">تصغير الخط (أ-)</button>
+          <button type="button" id="fontDecreaseBtn" class="btn btn-neutral font-step-btn">تصغير (أ-)</button>
           <span id="fontScaleBadge" class="badge badge-green font-scale-pill">100%</span>
-          <button type="button" id="fontIncreaseBtn" class="btn btn-primary font-step-btn">تكبير الخط (أ+)</button>
+          <button type="button" id="fontIncreaseBtn" class="btn btn-primary font-step-btn">تكبير (أ+)</button>
         </div>
         <button type="button" id="fontResetBtn" class="btn btn-neutral btn-block">استعادة الحجم الافتراضي (100%)</button>
       </div>

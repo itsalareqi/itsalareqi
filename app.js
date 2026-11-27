@@ -18,7 +18,8 @@
     LOGS: 'yemen_agri_logs_v5',
     CHAT: 'yemen_agri_chat_v5',
     FONT_PX: 'yemen_agri_font_px_v1',
-    SESSION_ID: 'yemen_agri_session_id_v1'
+    SESSION_ID: 'yemen_agri_session_id_v1',
+    AI_INSIGHTS: 'yemen_agri_ai_insights_v1'
   };
 
   const YEMEN_GOVERNORATES = [
@@ -198,7 +199,9 @@
     weather: loadJSON(STORAGE_KEYS.WEATHER, null),
     crop: loadJSON(STORAGE_KEYS.CROP, null),
     logs: loadJSON(STORAGE_KEYS.LOGS, []),
-    chatHistory: loadJSON(STORAGE_KEYS.CHAT, []),
+    chatHistory: [],
+    aiInsights: loadJSON(STORAGE_KEYS.AI_INSIGHTS, null),
+    aiInsightsLoading: false,
     pendingImageBase64: null,
     pendingImageMime: 'image/jpeg',
     isEditingCrop: false,
@@ -248,7 +251,9 @@
       share: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
       speaker: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
       stopSquare: `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
-      checkSmall: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+      checkSmall: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      sparkle: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/></svg>`,
+      chatMini: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
     };
     return icons[name] || '';
   }
@@ -852,72 +857,126 @@
     return closest;
   }
 
+  async function reverseGeocodeExactLocation(lat, lon) {
+    // 1. Primary: BigDataCloud free client reverse geocoding (Arabic, CORS-enabled, no key)
+    try {
+      const r = await fetch(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=ar`
+      );
+      if (r.ok) {
+        const d = await r.json();
+        const locality = (d.locality || d.city || '').trim();
+        const admin = (d.principalSubdivision || '').trim();
+        const country = (d.countryName || '').trim();
+        const primaryName = locality || admin || country;
+        if (primaryName) {
+          const zoneLabel = [admin && admin !== primaryName ? admin : '', country].filter(Boolean).join(' • ') || 'موقعك الفعلي الدقيق';
+          return { name: primaryName, zone: zoneLabel };
+        }
+      }
+    } catch (_) {}
+
+    // 2. Secondary: OpenStreetMap Nominatim reverse geocoding in Arabic
+    try {
+      const r2 = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&accept-language=ar`
+      );
+      if (r2.ok) {
+        const d2 = await r2.json();
+        const addr = d2.address || {};
+        const name = addr.suburb || addr.town || addr.city || addr.county || addr.state || '';
+        const zone = [addr.state, addr.country].filter(Boolean).join(' • ');
+        if (name) {
+          return { name, zone: zone || 'موقعك الفعلي الدقيق' };
+        }
+      }
+    } catch (_) {}
+
+    const nearest = findNearestGovernorate(lat, lon);
+    return { name: nearest.name, zone: `إحداثيات (${Number(lat).toFixed(3)}, ${Number(lon).toFixed(3)})` };
+  }
+
+  async function detectIpLocationFallback() {
+    try {
+      const resp = await fetch('https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=ar');
+      if (!resp.ok) return null;
+      const d = await resp.json();
+      if (typeof d.latitude === 'number' && typeof d.longitude === 'number') {
+        const name = (d.locality || d.city || d.principalSubdivision || '').trim();
+        const admin = (d.principalSubdivision || '').trim();
+        const country = (d.countryName || '').trim();
+        if (name) {
+          return {
+            id: `ip_${Math.round(d.latitude * 100)}_${Math.round(d.longitude * 100)}`,
+            name,
+            zone: [admin && admin !== name ? admin : '', country, 'تحديد عبر الشبكة'].filter(Boolean).join(' • '),
+            lat: Number(d.latitude.toFixed(4)),
+            lon: Number(d.longitude.toFixed(4)),
+            source: 'ip'
+          };
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   function detectGpsLocation(silent = false) {
-    if (!('geolocation' in navigator)) {
+    const handleFallbackToIpOrManual = async (deniedMsg) => {
+      const ipLoc = await detectIpLocationFallback();
+      if (ipLoc) {
+        setLocationAndFetchWeather(ipLoc);
+        showToast(`تم تحديد منطقتك التقريبية: ${ipLoc.name}`, 'success');
+        return;
+      }
+      if (!state.location) {
+        document.getElementById('headerLocationName').textContent = 'اختر المنطقة';
+        document.getElementById('weatherRegionTitle').textContent = 'اختر محافظتك لعرض الطقس';
+        document.getElementById('weatherConditionDesc').textContent =
+          'اضغط على زر الموقع بالأعلى للتحديد التلقائي أو اليدوي';
+      } else {
+        renderWeatherUI();
+      }
       if (!silent) {
-        showToast(
-          'تعذر تحديد موقعك عبر GPS حالياً — تأكد من تشغيل خدمة الموقع في الهاتف أو اختر منطقتك يدوياً.',
-          'warn',
-          4500
-        );
+        showToast(deniedMsg, 'warn', 4500);
         renderGovernorateGrid();
         openSheet('locationSheet');
       }
+    };
+
+    if (!('geolocation' in navigator)) {
+      handleFallbackToIpOrManual('تعذر التحديد المباشر للموقع — اختر منطقتك يدوياً من القائمة.');
       return;
     }
 
     document.getElementById('headerLocationName').textContent = 'تحديد الموقع';
 
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const { latitude, longitude } = pos.coords;
-        const nearest = findNearestGovernorate(latitude, longitude);
+        const resolved = await reverseGeocodeExactLocation(latitude, longitude);
         const locObj = {
-          id: nearest.id,
-          name: nearest.name,
-          zone: `موقع GPS قرب ${nearest.name}`,
-          lat: Number(latitude.toFixed(4)),
-          lon: Number(longitude.toFixed(4)),
+          id: `gps_${Math.round(latitude * 1000)}_${Math.round(longitude * 1000)}`,
+          name: resolved.name,
+          zone: resolved.zone,
+          lat: Number(latitude.toFixed(5)),
+          lon: Number(longitude.toFixed(5)),
           source: 'gps'
         };
         setLocationAndFetchWeather(locObj);
-        showToast(`تم تحديد موقعك في ${nearest.name}`, 'success');
+        showToast(`تم تحديد موقعك بدقة في ${resolved.name}`, 'success');
       },
       (error) => {
-        if (!state.location) {
-          document.getElementById('headerLocationName').textContent = 'اختر المنطقة';
-          document.getElementById('weatherRegionTitle').textContent = 'اختر محافظتك لعرض الطقس';
-          document.getElementById('weatherConditionDesc').textContent =
-            'اضغط على زر الموقع بالأعلى للتحديد التلقائي أو اليدوي';
-        } else {
-          renderWeatherUI();
-        }
-
-        if (error && error.code === 1) {
-          showToast(
-            'تم رفض صلاحية الموقع الجغرافي — يرجى تفعيل إذن الموقع من إعدادات المتصفح أو اختيار محافظتك يدوياً.',
-            'error',
-            5000
-          );
-          renderGovernorateGrid();
-          openSheet('locationSheet');
-        } else {
-          showToast(
-            'تعذر تحديد موقعك عبر GPS حالياً — تأكد من تشغيل خدمة الموقع في الهاتف أو اختر منطقتك يدوياً.',
-            'warn',
-            4500
-          );
-          if (!state.location) {
-            renderGovernorateGrid();
-            openSheet('locationSheet');
-          }
-        }
+        const msg =
+          error && error.code === 1
+            ? 'تم رفض صلاحية الموقع الجغرافي — تم التحويل للتحديد التلقائي عبر الشبكة أو يمكنك اختيار محافظتك يدوياً.'
+            : 'تعذر قراءة إشارة الموقع المباشر — جاري التحديد البديل أو يمكنك اختيار منطقتك يدوياً.';
+        handleFallbackToIpOrManual(msg);
       },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
     );
   }
 
-  function getArabicTimeInfo(isoTimeString) {
+  function getArabicTimeInfo(isoTimeString, timeZone = 'Asia/Aden') {
     let hour24 = 0;
     let minute = 0;
 
@@ -929,14 +988,14 @@
         minute = parseInt(parts[1], 10);
       } else {
         const now = new Date();
-        const adenParts = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Asia/Aden',
+        const tzParts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: timeZone || 'Asia/Aden',
           hour: '2-digit',
           minute: '2-digit',
           hour12: false
         }).formatToParts(now);
-        hour24 = parseInt(adenParts.find((p) => p.type === 'hour').value, 10);
-        minute = parseInt(adenParts.find((p) => p.type === 'minute').value, 10);
+        hour24 = parseInt(tzParts.find((p) => p.type === 'hour').value, 10);
+        minute = parseInt(tzParts.find((p) => p.type === 'minute').value, 10);
       }
     } catch {
       const now = new Date();
@@ -1009,16 +1068,31 @@
     document.getElementById('weatherConditionDesc').textContent = 'جاري جلب بيانات الطقس الحية...';
 
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${locObj.lat}&longitude=${locObj.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,is_day,weather_code&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Asia%2FAden&forecast_days=1`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${locObj.lat}&longitude=${locObj.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,is_day,weather_code&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max,wind_speed_10m_max,relative_humidity_2m_max&timezone=auto&forecast_days=3`;
       const response = await fetch(url);
       if (!response.ok) throw new Error('Weather API failed');
 
       const data = await response.json();
+      const tz = data.timezone || 'Asia/Aden';
       const isDay = Number(data.current.is_day);
       const humidity = Math.round(data.current.relative_humidity_2m);
       const code = Number(data.current.weather_code);
-      const timeInfo = getArabicTimeInfo(data.current.time);
+      const timeInfo = getArabicTimeInfo(data.current.time, tz);
       const skyDesc = translateWmoWeatherCode(code, isDay, humidity, timeInfo.hour24);
+
+      const dailyForecast = [];
+      if (data.daily && Array.isArray(data.daily.time)) {
+        for (let i = 0; i < data.daily.time.length; i += 1) {
+          dailyForecast.push({
+            date: data.daily.time[i],
+            minTemp: Math.round(data.daily.temperature_2m_min[i]),
+            maxTemp: Math.round(data.daily.temperature_2m_max[i]),
+            precipProb: data.daily.precipitation_probability_max ? Math.round(data.daily.precipitation_probability_max[i]) : 0,
+            windMax: data.daily.wind_speed_10m_max ? Math.round(data.daily.wind_speed_10m_max[i]) : 0,
+            humidityMax: data.daily.relative_humidity_2m_max ? Math.round(data.daily.relative_humidity_2m_max[i]) : 0
+          });
+        }
+      }
 
       const weatherObj = {
         temp: Math.round(data.current.temperature_2m),
@@ -1026,10 +1100,12 @@
         wind: Math.round(data.current.wind_speed_10m),
         isDay,
         code,
-        desc: `تحديث الساعة ${timeInfo.formattedTime} • ${skyDesc}`,
+        timezone: tz,
+        desc: `الساعة ${timeInfo.formattedTime} • ${skyDesc}`,
         minTemp: Math.round(data.daily.temperature_2m_min[0]),
         maxTemp: Math.round(data.daily.temperature_2m_max[0]),
         precipProb: data.daily.precipitation_probability_max ? data.daily.precipitation_probability_max[0] : 0,
+        dailyForecast,
         updatedAt: new Date().toISOString()
       };
 
@@ -1037,6 +1113,9 @@
       saveJSON(STORAGE_KEYS.WEATHER, weatherObj);
       renderWeatherUI();
       renderCropAndAlerts();
+      if (state.crop) {
+        fetchAiFarmInsights(false);
+      }
     } catch {
       document.getElementById('weatherConditionDesc').textContent =
         state.weather ? `${state.weather.desc} (آخر قراءة محفوظة)` : 'تعذر الاتصال بخدمة الطقس حالياً';
@@ -1272,10 +1351,45 @@
       }
     });
 
-    const alertsList = document.getElementById('proactiveAlertsList');
-    document.getElementById('alertsCountBadge').textContent = String(matchedAlerts.length);
+    const aiBanner = document.getElementById('aiFarmSummaryBanner');
+    const aiAlerts =
+      state.aiInsights && Array.isArray(state.aiInsights.alerts) ? state.aiInsights.alerts : [];
 
-    if (matchedAlerts.length === 0) {
+    if (aiBanner) {
+      if (state.aiInsightsLoading) {
+        aiBanner.textContent = 'جاري تحليل بيانات حقلك والطقس وسجلاتك بالذكاء الاصطناعي...';
+        aiBanner.classList.remove('hidden');
+      } else if (state.aiInsights && state.aiInsights.summary) {
+        aiBanner.textContent = `ملخص الذكاء الاصطناعي لحقلك اليوم: ${state.aiInsights.summary}`;
+        aiBanner.classList.remove('hidden');
+      } else {
+        aiBanner.classList.add('hidden');
+      }
+    }
+
+    const combinedAlerts = [
+      ...aiAlerts.map((a) => ({
+        severity: a.severity || 'medium',
+        tag: a.tag || 'تنبؤ ذكي',
+        title: a.title,
+        desc: a.message,
+        followUpPrompt: a.followUpPrompt || `اشرح لي أكثر عن: ${a.title}`,
+        isAi: true
+      })),
+      ...matchedAlerts.map((r) => ({
+        severity: r.severity,
+        tag: 'رصد فوري',
+        title: r.title,
+        desc: r.message(ctx),
+        followUpPrompt: `كيف أتعامل عملياً مع هذا التنبيه في حقلي: ${r.title}؟`,
+        isAi: false
+      }))
+    ];
+
+    const alertsList = document.getElementById('proactiveAlertsList');
+    document.getElementById('alertsCountBadge').textContent = String(combinedAlerts.length);
+
+    if (combinedAlerts.length === 0) {
       alertsList.innerHTML = `
         <div class="alert-item">
           <div class="alert-item-body">
@@ -1285,19 +1399,27 @@
         </div>
       `;
     } else {
-      alertsList.innerHTML = matchedAlerts
+      alertsList.innerHTML = combinedAlerts
         .map((alert) => {
-          const msgText = alert.message(ctx);
           return `
             <div class="alert-item severity-${alert.severity}">
               <div class="alert-item-body">
-                <strong class="alert-item-title">${escapeHtml(alert.title)}</strong>
-                <p class="alert-item-desc">${escapeHtml(msgText)}</p>
+                <div class="alert-meta-top">
+                  <strong class="alert-item-title">${escapeHtml(alert.title)}</strong>
+                  <span class="badge ${alert.isAi ? 'badge-green' : 'badge-amber'}">${escapeHtml(alert.tag)}</span>
+                </div>
+                <p class="alert-item-desc">${escapeHtml(alert.desc)}</p>
               </div>
-              <button type="button" class="share-consult-btn" data-share-title="${escapeHtml(alert.title)}" data-share-body="${escapeHtml(msgText)}">
-                ${getSvgIcon('share')}
-                <span>استشارة المهندس الزراعي</span>
-              </button>
+              <div class="alert-actions-row">
+                <button type="button" class="ask-alert-btn" data-ask-prompt="${escapeHtml(alert.followUpPrompt)}">
+                  ${getSvgIcon('chatMini')}
+                  <span>اسأل الصديق الذكي</span>
+                </button>
+                <button type="button" class="share-consult-btn" data-share-title="${escapeHtml(alert.title)}" data-share-body="${escapeHtml(alert.desc)}">
+                  ${getSvgIcon('share')}
+                  <span>مشاركة مع مهندس</span>
+                </button>
+              </div>
             </div>
           `;
         })
@@ -1308,6 +1430,102 @@
           shareCaseWithEngineer(btn.dataset.shareTitle, btn.dataset.shareBody);
         });
       });
+
+      alertsList.querySelectorAll('.ask-alert-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prompt = btn.dataset.askPrompt;
+          switchTab('chat');
+          const inp = document.getElementById('chatTextInput');
+          if (inp) {
+            inp.value = prompt;
+            detectYemeniTerms(inp.value);
+            document.getElementById('chatInputForm').dispatchEvent(new Event('submit'));
+          }
+        });
+      });
+    }
+  }
+
+
+  function buildFarmInsightsFingerprint() {
+    if (!state.crop) return '';
+    const latestLogId = state.logs.length > 0 ? state.logs[0].id : 'none';
+    const w = state.weather || {};
+    const l = state.location || {};
+    return [
+      state.crop.type,
+      state.crop.variety,
+      state.crop.plantingDate,
+      state.crop.soilType,
+      state.crop.irrigationType,
+      state.crop.salinity ? '1' : '0',
+      l.name || '',
+      w.temp ?? '',
+      w.humidity ?? '',
+      w.minTemp ?? '',
+      state.logs.length,
+      latestLogId
+    ].join('|');
+  }
+
+  async function fetchAiFarmInsights(forceRefresh = false) {
+    if (!state.crop) return;
+    const fp = buildFarmInsightsFingerprint();
+    if (!forceRefresh && state.aiInsights && state.aiInsights.fingerprint === fp && Array.isArray(state.aiInsights.alerts) && state.aiInsights.alerts.length > 0) {
+      return;
+    }
+    if (state.aiInsightsLoading) return;
+
+    state.aiInsightsLoading = true;
+    const refreshBtn = document.getElementById('refreshAiInsightsBtn');
+    if (refreshBtn) refreshBtn.classList.add('loading');
+    renderCropAndAlerts();
+
+    try {
+      const resp = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'farm_insights',
+          sessionId: getOrCreateUserSessionId(),
+          context: {
+            location: state.location,
+            weather: state.weather,
+            crop: {
+              ...state.crop,
+              ageDays: calculateDaysBetween(state.crop.plantingDate)
+            },
+            phiStatus: getActivePhiStatus(),
+            recentLogs: state.logs.slice(0, 6)
+          }
+        })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.ok && (data.summary || (Array.isArray(data.alerts) && data.alerts.length > 0))) {
+          state.aiInsights = {
+            fingerprint: fp,
+            summary: data.summary || '',
+            alerts: Array.isArray(data.alerts) ? data.alerts : [],
+            updatedAt: new Date().toISOString()
+          };
+          saveJSON(STORAGE_KEYS.AI_INSIGHTS, state.aiInsights);
+          const highAlert = state.aiInsights.alerts.find((a) => a.severity === 'high');
+          if (highAlert && forceRefresh) {
+            showToast(`تنبيه استباقي مهم: ${highAlert.title}`, 'warn', 4500);
+          } else if (forceRefresh) {
+            showToast('تم تحديث التحليل الذكي لحقلك بنجاح', 'success');
+          }
+        }
+      }
+    } catch (_) {
+      if (forceRefresh) {
+        showToast('تعذر تحديث التحليل الذكي حالياً، يتم عرض التنبيهات الحقلية الفورية.', 'warn');
+      }
+    } finally {
+      state.aiInsightsLoading = false;
+      if (refreshBtn) refreshBtn.classList.remove('loading');
+      renderCropAndAlerts();
     }
   }
 
@@ -1455,7 +1673,10 @@
       }
       div.innerHTML = inner;
     } else {
-      div.innerHTML = `<div>${formatAiTextToHtml(msg.text)}</div>`;
+      const groundedHtml = msg.grounded
+        ? `<span class="grounded-badge">${getSvgIcon('sparkle')}<span>تحليل موثّق بالقاعدة والمصادر</span></span>`
+        : '';
+      div.innerHTML = `${groundedHtml}<div>${formatAiTextToHtml(msg.text)}</div>`;
       if (!isError) {
         const actionsRow = document.createElement('div');
         actionsRow.className = 'msg-actions-row';
@@ -1546,7 +1767,7 @@
         const img = new Image();
         img.onerror = () => reject(new Error('Image load failed'));
         img.onload = () => {
-          const MAX_DIM = 1024;
+          const MAX_DIM = 1280;
           let { width, height } = img;
 
           if (width > MAX_DIM || height > MAX_DIM) {
@@ -1565,11 +1786,11 @@
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, width, height);
 
-          let quality = 0.72;
+          let quality = 0.86;
           let dataUrl = canvas.toDataURL('image/jpeg', quality);
 
-          while (dataUrl.length * 0.75 > 195 * 1024 && quality > 0.4) {
-            quality -= 0.1;
+          while (dataUrl.length * 0.75 > 360 * 1024 && quality > 0.62) {
+            quality -= 0.08;
             dataUrl = canvas.toDataURL('image/jpeg', quality);
           }
 
@@ -1606,7 +1827,7 @@
           try {
             const parsed = JSON.parse(xhr.responseText);
             if (parsed && parsed.reply) {
-              resolve(parsed.reply);
+              resolve({ reply: parsed.reply, grounded: Boolean(parsed.grounded) });
             } else {
               reject(new Error('Invalid server payload'));
             }
@@ -1648,7 +1869,7 @@
       timestamp: new Date().toISOString()
     };
     state.chatHistory.push(userMsg);
-    saveJSON(STORAGE_KEYS.CHAT, state.chatHistory.slice(-30));
+    saveUserChatHistory(state.chatHistory);
 
     const userBubbleEl = appendMessageBubbleToDOM(userMsg, true, Boolean(attachedImg));
 
@@ -1668,7 +1889,8 @@
             ageDays: calculateDaysBetween(state.crop.plantingDate)
           }
         : null,
-      recentLogs: state.logs.slice(0, 5)
+      phiStatus: getActivePhiStatus(),
+      recentLogs: state.logs.slice(0, 6)
     };
 
     const overlayEl = userBubbleEl ? userBubbleEl.querySelector('.img-upload-overlay') : null;
@@ -1676,11 +1898,12 @@
     const fillBarEl = overlayEl ? overlayEl.querySelector('.upload-progress-fill') : null;
 
     let replyText = '';
+    let isGrounded = false;
     let isServerError = false;
 
     try {
       const recentTurns = state.chatHistory
-        .slice(-8)
+        .slice(-9, -1)
         .filter((m) => !m.isError)
         .map((m) => ({
           role: m.role === 'user' ? 'user' : 'assistant',
@@ -1688,10 +1911,11 @@
           hasImage: Boolean(m.imageUrl)
         }));
 
-      replyText = await postToGeminiServer(
+      const serverResp = await postToGeminiServer(
         {
+          mode: 'chat',
           sessionId: getOrCreateUserSessionId(),
-          message: text || 'افحص هذه الصورة لورقة النبات وحدد الإصابة والعلاج.',
+          message: text || 'افحص هذه الصورة بدقة: حدد أولاً هل هي طماطم أم بطاطس وما الجزء الظاهر، ثم أعطني التشخيص والعلاج المباشر باختصار.',
           imageBase64: attachedImg ? attachedImg.split(',')[1] : null,
           imageMimeType: attachedMime,
           context: {
@@ -1708,10 +1932,11 @@
           }
         }
       );
+      replyText = serverResp.reply;
+      isGrounded = Boolean(serverResp.grounded);
     } catch (err) {
       isServerError = true;
-      const reason = err && err.message ? err.message : 'Network/CORS error';
-      replyText = `${SERVER_UNAVAILABLE_MSG}\nالسبب الفني: ${reason} (تأكد من فتح https://shuraa-agri-bot.hamedhide2004.workers.dev/health في المتصفح).`;
+      replyText = `${SERVER_UNAVAILABLE_MSG} تأكد من اتصالك بالإنترنت وحاول مجدداً.`;
       if (overlayEl) {
         overlayEl.remove();
       }
@@ -1729,13 +1954,14 @@
     const aiMsg = {
       role: 'ai',
       text: replyText,
+      grounded: isGrounded,
       isError: isServerError,
       timestamp: new Date().toISOString()
     };
 
     if (!isServerError) {
       state.chatHistory.push(aiMsg);
-      saveJSON(STORAGE_KEYS.CHAT, state.chatHistory.slice(-30));
+      saveUserChatHistory(state.chatHistory);
     }
 
     appendMessageBubbleToDOM(aiMsg, true);
@@ -2044,6 +2270,7 @@
             saveJSON(STORAGE_KEYS.LOGS, state.logs);
             renderLogScreen();
             renderCropAndAlerts();
+            fetchAiFarmInsights(false);
             showToast('تم حذف العملية من السجل', 'success');
           }
         });
@@ -2185,7 +2412,9 @@
         confirmLabel: 'حذف المحصول',
         onConfirm: () => {
           state.crop = null;
+          state.aiInsights = null;
           localStorage.removeItem(STORAGE_KEYS.CROP);
+          localStorage.removeItem(STORAGE_KEYS.AI_INSIGHTS);
           renderCropAndAlerts();
           renderLogScreen();
           showToast('تم حذف المحصول بنجاح', 'success');
@@ -2243,6 +2472,7 @@
       closeAllSheets();
       renderCropAndAlerts();
       renderLogScreen();
+      fetchAiFarmInsights(true);
       showToast(state.isEditingCrop ? 'تم تحديث بيانات المحصول' : 'تمت إضافة المحصول وبدأت المراقبة', 'success');
     });
 
@@ -2416,6 +2646,7 @@
       closeAllSheets();
       renderLogScreen();
       renderCropAndAlerts();
+      fetchAiFarmInsights(false);
 
       if (category === 'pesticide' && phiDays > 0) {
         showToast(`تم تسجيل الرش وتفعيل منع القطف لمدة ${phiDays} يوم`, 'warn');
@@ -2427,7 +2658,36 @@
     document.getElementById('exportCsvBtn').addEventListener('click', exportLogsToCsv);
 
 
-    // Font Size Settings Sheet & Controls
+    // AI Insights Manual Refresh
+    const refreshAiBtn = document.getElementById('refreshAiInsightsBtn');
+    if (refreshAiBtn) {
+      refreshAiBtn.addEventListener('click', () => fetchAiFarmInsights(true));
+    }
+
+    // New Isolated Chat Session Button
+    const newChatBtn = document.getElementById('newChatBtn');
+    if (newChatBtn) {
+      newChatBtn.addEventListener('click', () => {
+        openConfirmSheet({
+          title: 'بدء محادثة جديدة',
+          message: 'سيتم فتح محادثة جديدة نظيفة مع الاحتفاظ بملف مزرعتك وسجلاتك بالكامل. هل تريد المتابعة؟',
+          confirmLabel: 'محادثة جديدة',
+          onConfirm: () => {
+            stopActiveSpeech();
+            const newSid = 'farmer_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+            try {
+              localStorage.setItem(STORAGE_KEYS.SESSION_ID, newSid);
+            } catch (_) {}
+            state.chatHistory = [];
+            saveUserChatHistory([]);
+            renderChatHistory();
+            showToast('تم بدء محادثة جديدة خاصة بك', 'success');
+          }
+        });
+      });
+    }
+
+    // Font Size Settings Sheet & Controls (100% -> 500% + Slider + Presets)
     document.getElementById('openFontSettingsBtn').addEventListener('click', () => {
       applyFontScalePx(getSavedFontPx());
       openSheet('fontSizeSheet');
@@ -2440,7 +2700,20 @@
     });
     document.getElementById('fontResetBtn').addEventListener('click', () => {
       applyFontScalePx(13.5);
-      showToast('تمت استعادة حجم الخط الافتراضي', 'success');
+      showToast('تمت استعادة حجم الخط والأيقونات الافتراضي', 'success');
+    });
+    const fontRange = document.getElementById('fontRangeInput');
+    if (fontRange) {
+      fontRange.addEventListener('input', (e) => {
+        const pct = Number(e.target.value) || 100;
+        applyFontScalePx((pct / 100) * 13.5);
+      });
+    }
+    document.querySelectorAll('.font-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pct = Number(btn.dataset.fontPct) || 100;
+        applyFontScalePx((pct / 100) * 13.5);
+      });
     });
 
     // Confirmation Sheet Buttons
@@ -2472,6 +2745,27 @@
     }
   }
 
+  function getUserChatStorageKey() {
+    return `${STORAGE_KEYS.CHAT}_${getOrCreateUserSessionId()}`;
+  }
+
+  function loadUserChatHistory() {
+    const perUserKey = getUserChatStorageKey();
+    const existing = loadJSON(perUserKey, null);
+    if (Array.isArray(existing)) return existing;
+    const legacy = loadJSON(STORAGE_KEYS.CHAT, []);
+    if (Array.isArray(legacy) && legacy.length > 0) {
+      saveJSON(perUserKey, legacy.slice(-30));
+      return legacy.slice(-30);
+    }
+    return [];
+  }
+
+  function saveUserChatHistory(historyArr) {
+    const trimmed = Array.isArray(historyArr) ? historyArr.slice(-30) : [];
+    saveJSON(getUserChatStorageKey(), trimmed);
+  }
+
   function getSavedFontPx() {
     const raw = Number(localStorage.getItem(STORAGE_KEYS.FONT_PX));
     if (!Number.isNaN(raw) && raw >= 10.8 && raw <= 67.5) {
@@ -2483,17 +2777,38 @@
   function applyFontScalePx(pxVal) {
     const clamped = Math.min(67.5, Math.max(10.8, Number(pxVal) || 13.5));
     const mult = Math.min(5, Math.max(0.8, clamped / 13.5));
-    document.documentElement.style.setProperty('--app-font-scale', `${clamped}px`);
-    document.documentElement.style.setProperty('--text-mult', String(mult));
+    const iconMult = Math.min(2.6, Math.max(0.9, 1 + (mult - 1) * 0.42));
+    const pct = Math.min(500, Math.max(80, Math.round(mult * 100)));
+
+    let tier = 'normal';
+    if (mult >= 3.5) tier = 'huge';
+    else if (mult >= 2.25) tier = 'xlarge';
+    else if (mult >= 1.45) tier = 'large';
+
+    const root = document.documentElement;
+    root.style.setProperty('--app-font-scale', `${clamped}px`);
+    root.style.setProperty('--text-mult', String(mult.toFixed(3)));
+    root.style.setProperty('--icon-mult', String(iconMult.toFixed(3)));
+    root.dataset.scaleTier = tier;
+
     try {
       localStorage.setItem(STORAGE_KEYS.FONT_PX, String(clamped));
     } catch (_) {}
-    const pct = Math.min(500, Math.round(mult * 100));
+
     const badge = document.getElementById('fontScaleBadge');
     if (badge) badge.textContent = `${pct}%`;
+
+    const rangeEl = document.getElementById('fontRangeInput');
+    if (rangeEl) rangeEl.value = String(Math.min(500, Math.max(100, Math.round(pct / 25) * 25)));
+
+    document.querySelectorAll('.font-preset-btn').forEach((btn) => {
+      const btnPct = Number(btn.dataset.fontPct);
+      btn.classList.toggle('active', Math.abs(btnPct - pct) <= 12);
+    });
   }
 
   function init() {
+    state.chatHistory = loadUserChatHistory();
     applyFontScalePx(getSavedFontPx());
     bindEvents();
     renderGovernorateGrid();
@@ -2507,6 +2822,9 @@
     }
 
     runSplashAndStartupFlow();
+    if (state.crop) {
+      setTimeout(() => fetchAiFarmInsights(false), 1800);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);
