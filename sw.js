@@ -1,5 +1,5 @@
-const CACHE_NAME = 'sadiq-almuzarea-v16-shell';
-const FONT_CACHE_NAME = 'sadiq-almuzarea-v16-fonts';
+const CACHE_NAME = 'sadiq-almuzarea-v20-shell';
+const FONT_CACHE_NAME = 'sadiq-almuzarea-v20-fonts';
 
 const CORE_SHELL = [
   '/',

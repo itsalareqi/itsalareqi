@@ -582,7 +582,9 @@
   }
 
   let browserSpeechTimer = null;
+  let browserChunkWatchdog = null;
   let browserSpeechSessionToken = 0;
+  let ttsSessionToken = 0;
 
   function resetAudioButtonUI(btnEl) {
     if (!btnEl) return;
@@ -591,10 +593,15 @@
   }
 
   function stopActiveSpeech() {
+    ttsSessionToken += 1;
     browserSpeechSessionToken += 1;
     if (browserSpeechTimer) {
       clearInterval(browserSpeechTimer);
       browserSpeechTimer = null;
+    }
+    if (browserChunkWatchdog) {
+      clearTimeout(browserChunkWatchdog);
+      browserChunkWatchdog = null;
     }
     if (activeTtsFetchController) {
       try {
@@ -613,9 +620,12 @@
     }
     if ('speechSynthesis' in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch (_) {}
     }
+    window.__sadiqActiveUtterance = null;
     if (state.activeSpeakingBtn) {
       resetAudioButtonUI(state.activeSpeakingBtn);
       state.activeSpeakingBtn = null;
@@ -633,30 +643,43 @@
     return URL.createObjectURL(blob);
   }
 
-  function splitArabicSentencesForSpeech(text) {
-    const rawParts = String(text || '')
-      .split(/(?<=[.!؟،؛\n])\s+/)
+  function splitArabicSentencesForSpeech(text, maxChunkLen = 80) {
+    const normalized = String(text || '')
+      .replace(/([.!؟؛:\n]+)\s*/g, '$1|')
+      .replace(/،\s+/g, '،|');
+    const rawParts = normalized
+      .split('|')
       .map((s) => s.trim())
       .filter(Boolean);
 
     const chunks = [];
+    let buffer = '';
+
     for (const part of rawParts) {
-      if (part.length <= 125) {
-        chunks.push(part);
-      } else {
+      if (part.length > maxChunkLen) {
+        if (buffer) {
+          chunks.push(buffer.trim());
+          buffer = '';
+        }
         const words = part.split(/\s+/);
         let cur = '';
         for (const w of words) {
-          if ((cur + ' ' + w).trim().length > 125 && cur) {
+          if ((cur + ' ' + w).trim().length > maxChunkLen && cur) {
             chunks.push(cur.trim());
             cur = w;
           } else {
             cur = (cur + ' ' + w).trim();
           }
         }
-        if (cur) chunks.push(cur);
+        if (cur) chunks.push(cur.trim());
+      } else if ((buffer + ' ' + part).trim().length <= maxChunkLen) {
+        buffer = (buffer + ' ' + part).trim();
+      } else {
+        if (buffer) chunks.push(buffer.trim());
+        buffer = part;
       }
     }
+    if (buffer) chunks.push(buffer.trim());
     return chunks.length > 0 ? chunks : [String(text || '').trim()];
   }
 
@@ -668,13 +691,14 @@
       return;
     }
 
-    try {
-      window.speechSynthesis.cancel();
-    } catch (_) {}
+    const wasBusy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (wasBusy) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
 
-    const chunks = splitArabicSentencesForSpeech(cleanSpeechText);
-    const voices = window.speechSynthesis.getVoices();
-    const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ar'));
+    const chunks = splitArabicSentencesForSpeech(cleanSpeechText, 80);
     const token = ++browserSpeechSessionToken;
 
     state.activeSpeakingBtn = buttonEl;
@@ -682,7 +706,7 @@
     buttonEl.classList.add('speaking');
     buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
 
-    // Keep Android Chrome SpeechSynthesis alive across multi-sentence playback
+    // Keep Android Chrome SpeechSynthesis engine awake across long multi-chunk playback
     if (browserSpeechTimer) clearInterval(browserSpeechTimer);
     browserSpeechTimer = setInterval(() => {
       if (token !== browserSpeechSessionToken) {
@@ -695,36 +719,124 @@
           window.speechSynthesis.resume();
         }
       } catch (_) {}
-    }, 3500);
+    }, 2500);
 
     let idx = 0;
     const speakNextChunk = () => {
       if (token !== browserSpeechSessionToken) return;
+      if (browserChunkWatchdog) {
+        clearTimeout(browserChunkWatchdog);
+        browserChunkWatchdog = null;
+      }
       if (idx >= chunks.length) {
         if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
         return;
       }
-      const utt = new SpeechSynthesisUtterance(chunks[idx]);
+
+      const chunkText = chunks[idx];
       idx += 1;
+
+      const voices = window.speechSynthesis.getVoices();
+      const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ar'));
+
+      const utt = new SpeechSynthesisUtterance(chunkText);
+      // Prevent V8 Garbage Collection on Android Chrome from killing onend mid-speech!
+      window.__sadiqActiveUtterance = utt;
       utt.lang = 'ar-SA';
-      utt.rate = 0.96;
+      utt.rate = 0.98;
       utt.pitch = 1.0;
       if (arabicVoice) utt.voice = arabicVoice;
 
-      utt.onend = () => {
-        if (token === browserSpeechSessionToken) {
-          speakNextChunk();
+      let advanced = false;
+      const advanceOnce = () => {
+        if (advanced || token !== browserSpeechSessionToken) return;
+        advanced = true;
+        if (browserChunkWatchdog) {
+          clearTimeout(browserChunkWatchdog);
+          browserChunkWatchdog = null;
         }
+        setTimeout(speakNextChunk, 45);
       };
-      utt.onerror = () => {
-        if (token === browserSpeechSessionToken) {
-          speakNextChunk();
+
+      utt.onend = advanceOnce;
+      utt.onerror = advanceOnce;
+
+      // Per-chunk safety watchdog in case Android TTS silently drops onend
+      const maxChunkWaitMs = Math.max(4500, chunkText.length * 135);
+      browserChunkWatchdog = setTimeout(() => {
+        if (!advanced && token === browserSpeechSessionToken) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (_) {}
+          advanceOnce();
         }
-      };
-      window.speechSynthesis.speak(utt);
+      }, maxChunkWaitMs);
+
+      try {
+        window.speechSynthesis.speak(utt);
+      } catch (_) {
+        advanceOnce();
+      }
     };
 
-    speakNextChunk();
+    setTimeout(() => {
+      if (token === browserSpeechSessionToken) speakNextChunk();
+    }, wasBusy ? 90 : 10);
+  }
+
+  async function fetchOrGetCachedTtsBlobUrl(chunkText, sessionToken, timeoutMs = 6500) {
+    const cacheKey = chunkText.slice(0, 600);
+    if (ttsAudioCache.has(cacheKey)) {
+      return ttsAudioCache.get(cacheKey);
+    }
+
+    const persisted = await idbGetTtsClip(cacheKey);
+    if (persisted && persisted.audioBase64) {
+      const blobUrl = base64ToBlobUrl(persisted.audioBase64, persisted.mimeType || 'audio/wav');
+      ttsAudioCache.set(cacheKey, blobUrl);
+      return blobUrl;
+    }
+
+    if (!isAppOnline() || sessionToken !== ttsSessionToken) return null;
+
+    const controller = new AbortController();
+    activeTtsFetchController = controller;
+    const tid = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch (_) {}
+    }, timeoutMs);
+
+    try {
+      const resp = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          mode: 'tts',
+          text: chunkText
+        })
+      });
+      clearTimeout(tid);
+      if (sessionToken !== ttsSessionToken) return null;
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.ok && data.audioBase64) {
+          const mime = data.mimeType || 'audio/wav';
+          const blobUrl = base64ToBlobUrl(data.audioBase64, mime);
+          ttsAudioCache.set(cacheKey, blobUrl);
+          idbSaveTtsClip(cacheKey, data.audioBase64, mime);
+          return blobUrl;
+        }
+      }
+    } catch (_) {
+      clearTimeout(tid);
+    } finally {
+      if (activeTtsFetchController === controller) {
+        activeTtsFetchController = null;
+      }
+    }
+    return null;
   }
 
   async function toggleSpeakAiReply(rawText, buttonEl) {
@@ -740,117 +852,84 @@
 
     if (!cleanSpeechText) return;
 
-    const cacheKey = cleanSpeechText.slice(0, 1600);
-    const audioEl = new Audio();
-    audioEl.preload = 'auto';
+    // Split into <= 340-char sentence chunks so every single line of long replies plays completely
+    const apiChunks = splitArabicSentencesForSpeech(cleanSpeechText, 340);
+    const sessionToken = ++ttsSessionToken;
 
-    const playBlobUrl = async (blobUrl) => {
-      activeTtsAudio = audioEl;
-      audioEl.src = blobUrl;
-      state.activeSpeakingBtn = buttonEl;
-      buttonEl.classList.remove('loading-audio');
-      buttonEl.classList.add('speaking');
-      buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
-
-      audioEl.onloadedmetadata = () => {
-        // Guard against truncated 1-line audio clips on long messages
-        const minExpectedSec = Math.min(8, Math.max(1.4, cleanSpeechText.length * 0.022));
-        if (Number.isFinite(audioEl.duration) && audioEl.duration > 0 && audioEl.duration < minExpectedSec && cleanSpeechText.length > 140) {
-          stopActiveSpeech();
-          playBrowserSpeechFallback(cleanSpeechText, buttonEl);
-        }
-      };
-
-      audioEl.onended = () => {
-        if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
-      };
-      audioEl.onerror = () => {
-        if (state.activeSpeakingBtn === buttonEl) {
-          stopActiveSpeech();
-          playBrowserSpeechFallback(cleanSpeechText, buttonEl);
-        }
-      };
-
-      try {
-        await audioEl.play();
-      } catch (_) {
-        if (state.activeSpeakingBtn === buttonEl) {
-          buttonEl.classList.remove('speaking', 'loading-audio');
-          buttonEl.innerHTML = `${getSvgIcon('speaker')}<span>تشغيل الصوت</span>`;
-          state.activeSpeakingBtn = null;
-          showToast('الصوت جاهز — اضغط «تشغيل الصوت» للاستماع.', 'success', 2600);
-        }
-      }
-    };
-
-    // 1. Check in-memory cache
-    if (ttsAudioCache.has(cacheKey)) {
-      await playBlobUrl(ttsAudioCache.get(cacheKey));
-      return;
-    }
-
-    // 2. Check persistent IndexedDB cache
-    const persisted = await idbGetTtsClip(cacheKey);
-    if (persisted && persisted.audioBase64) {
-      const blobUrl = base64ToBlobUrl(persisted.audioBase64, persisted.mimeType || 'audio/wav');
-      ttsAudioCache.set(cacheKey, blobUrl);
-      await playBlobUrl(blobUrl);
-      return;
-    }
-
-    // 3. Requires internet to synthesize new natural Arabic voice via API
-    if (!requireOnlineForAi()) return;
+    // Check if chunk 0 is already cached offline
+    const firstKey = apiChunks[0].slice(0, 600);
+    const hasFirstCached = ttsAudioCache.has(firstKey) || Boolean(await idbGetTtsClip(firstKey));
+    if (!hasFirstCached && !requireOnlineForAi()) return;
 
     state.activeSpeakingBtn = buttonEl;
     buttonEl.classList.add('loading-audio');
     buttonEl.innerHTML = `${getSvgIcon('sparkle')}<span>جاري تجهيز الصوت...</span>`;
 
-    const controller = new AbortController();
-    activeTtsFetchController = controller;
+    // Sequential multi-chunk player with background prefetching of chunk i+1
+    const prefetchedPromises = new Map();
+    const getChunkPromise = (idx) => {
+      if (idx >= apiChunks.length) return Promise.resolve(null);
+      if (!prefetchedPromises.has(idx)) {
+        prefetchedPromises.set(idx, fetchOrGetCachedTtsBlobUrl(apiChunks[idx], sessionToken, 6500));
+      }
+      return prefetchedPromises.get(idx);
+    };
 
-    try {
-      const resp = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode: 'tts',
-          text: cleanSpeechText
-        })
+    for (let i = 0; i < apiChunks.length; i += 1) {
+      if (sessionToken !== ttsSessionToken) return;
+
+      const blobUrl = await getChunkPromise(i);
+      if (sessionToken !== ttsSessionToken) return;
+
+      if (!blobUrl) {
+        // Fallback smoothly to browser speech for the remaining unread chunks!
+        const remainingText = apiChunks.slice(i).join('، ');
+        playBrowserSpeechFallback(remainingText, buttonEl);
+        return;
+      }
+
+      // Start prefetching the NEXT chunk while current chunk plays!
+      if (i + 1 < apiChunks.length) {
+        getChunkPromise(i + 1);
+      }
+
+      const playedOk = await new Promise((resolvePlay) => {
+        if (sessionToken !== ttsSessionToken) return resolvePlay(false);
+        const audioEl = new Audio(blobUrl);
+        audioEl.preload = 'auto';
+        activeTtsAudio = audioEl;
+
+        buttonEl.classList.remove('loading-audio');
+        buttonEl.classList.add('speaking');
+        buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
+
+        audioEl.onended = () => resolvePlay(true);
+        audioEl.onerror = () => resolvePlay(false);
+
+        audioEl.play().catch(() => {
+          if (sessionToken === ttsSessionToken && i === 0) {
+            buttonEl.classList.remove('speaking', 'loading-audio');
+            buttonEl.innerHTML = `${getSvgIcon('speaker')}<span>تشغيل الصوت</span>`;
+            state.activeSpeakingBtn = null;
+            showToast('الصوت جاهز — اضغط «تشغيل الصوت» للاستماع.', 'success', 2600);
+          }
+          resolvePlay(false);
+        });
       });
 
-      if (state.activeSpeakingBtn !== buttonEl) return;
-
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.ok && data.audioBase64) {
-          const mime = data.mimeType || 'audio/wav';
-          const blobUrl = base64ToBlobUrl(data.audioBase64, mime);
-          ttsAudioCache.set(cacheKey, blobUrl);
-          idbSaveTtsClip(cacheKey, data.audioBase64, mime);
-          activeTtsFetchController = null;
-          await playBlobUrl(blobUrl);
-          return;
+      if (!playedOk) {
+        if (sessionToken === ttsSessionToken && state.activeSpeakingBtn === buttonEl) {
+          const remainingText = apiChunks.slice(i).join('، ');
+          playBrowserSpeechFallback(remainingText, buttonEl);
         }
-      }
-
-      activeTtsFetchController = null;
-      playBrowserSpeechFallback(cleanSpeechText, buttonEl);
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      if (state.activeSpeakingBtn === buttonEl) {
-        activeTtsFetchController = null;
-        if (!isAppOnline()) {
-          resetAudioButtonUI(buttonEl);
-          state.activeSpeakingBtn = null;
-          showToast(OFFLINE_AI_MSG, 'warn', 3600);
-        } else {
-          playBrowserSpeechFallback(cleanSpeechText, buttonEl);
-        }
+        return;
       }
     }
-  }
 
+    if (sessionToken === ttsSessionToken && state.activeSpeakingBtn === buttonEl) {
+      stopActiveSpeech();
+    }
+  }
   // --------------------------------------------------------------------------
   // 9. Share Case Report with Agricultural Engineer
   // --------------------------------------------------------------------------
@@ -3249,6 +3328,21 @@
 
     document.getElementById('exportCsvBtn').addEventListener('click', exportLogsToCsv);
 
+    const wipeAllBtn = document.getElementById('wipeAllUserDataBtn');
+    if (wipeAllBtn) {
+      wipeAllBtn.addEventListener('click', () => {
+        openConfirmSheet({
+          title: 'حذف جميع بياناتك نهائياً',
+          message: 'سيتم حذف المحصول والسجل الزراعي والمحادثات والكاش من جهازك ومسح جلستك من السيرفر للبدء من جديد. هل أنت متأكد؟',
+          confirmLabel: 'حذف الكل والبدء من جديد',
+          onConfirm: () => {
+            wipeAllUserDataEverywhere();
+          }
+        });
+      });
+    }
+
+
 
     // AI Insights Manual Refresh
     const refreshAiBtn = document.getElementById('refreshAiInsightsBtn');
@@ -3339,10 +3433,10 @@
       openSheet('fontSizeSheet');
     });
     document.getElementById('fontIncreaseBtn').addEventListener('click', () => {
-      applyFontScalePx(getSavedFontPx() + 3.375);
+      applyFontScalePx(getSavedFontPx() + 0.675);
     });
     document.getElementById('fontDecreaseBtn').addEventListener('click', () => {
-      applyFontScalePx(getSavedFontPx() - 3.375);
+      applyFontScalePx(getSavedFontPx() - 0.675);
     });
     document.getElementById('fontResetBtn').addEventListener('click', () => {
       applyFontScalePx(13.5);
@@ -4796,20 +4890,74 @@
     }
   }
 
+
+  async function wipeAllUserDataEverywhere() {
+    showToast('جاري حذف بياناتك من الجهاز والسيرفر...', 'warn', 2600);
+    const sid = getOrCreateUserSessionId();
+    try {
+      if (isAppOnline()) {
+        await fetch('/api/gemini', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'clear_server_session',
+            sessionId: sid
+          })
+        }).catch(() => {});
+      }
+    } catch (_) {}
+
+    await clearTtsAudioDb();
+    try {
+      localStorage.removeItem(STORAGE_KEYS.CROP);
+      localStorage.removeItem(STORAGE_KEYS.LOGS);
+      localStorage.removeItem(STORAGE_KEYS.CHAT);
+      localStorage.removeItem(STORAGE_KEYS.AI_INSIGHTS);
+      localStorage.removeItem(STORAGE_KEYS.THREADS);
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_THREAD_ID);
+      localStorage.removeItem(STORAGE_KEYS.WEATHER);
+      localStorage.removeItem(STORAGE_KEYS.LOCATION);
+      localStorage.removeItem(STORAGE_KEYS.SESSION_ID);
+    } catch (_) {}
+
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch (_) {}
+
+    state.location = null;
+    state.weather = null;
+    state.crop = null;
+    state.logs = [];
+    state.threads = [];
+    state.activeThreadId = null;
+    state.chatHistory = [];
+    state.aiInsights = null;
+
+    initChatThreadsArchive();
+    renderCropAndAlerts();
+    renderLogScreen();
+    renderChatHistory();
+    switchTab('farm');
+    showToast('تم حذف جميع بياناتك بنجاح والبدء من جديد', 'success', 3200);
+  }
+
   function getSavedFontPx() {
     const raw = Number(localStorage.getItem(STORAGE_KEYS.FONT_PX));
-    if (!Number.isNaN(raw) && raw >= 10.8 && raw <= 67.5) {
+    if (!Number.isNaN(raw) && raw >= 10.8 && raw <= 27.0) {
       return raw;
     }
     return 13.5;
   }
 
   function applyFontScalePx(pxVal) {
-    const clamped = Math.min(67.5, Math.max(10.8, Number(pxVal) || 13.5));
-    const mult = Math.min(5, Math.max(0.8, clamped / 13.5));
+    const clamped = Math.min(27.0, Math.max(10.8, Number(pxVal) || 13.5));
+    const mult = Math.min(2.0, Math.max(0.8, clamped / 13.5));
     const iconMult = Math.min(2.6, Math.max(0.9, 1 + (mult - 1) * 0.42));
     const barMult = Math.min(1.4, Math.max(0.9, 1 + (mult - 1) * 0.14));
-    const pct = Math.min(500, Math.max(80, Math.round(mult * 100)));
+    const pct = Math.min(200, Math.max(80, Math.round((mult * 100) / 5) * 5));
 
     let tier = 'normal';
     if (mult >= 3.5) tier = 'huge';
@@ -4832,11 +4980,11 @@
     if (badge) badge.textContent = `${pct}%`;
 
     const rangeEl = document.getElementById('fontRangeInput');
-    if (rangeEl) rangeEl.value = String(Math.min(500, Math.max(100, Math.round(pct / 25) * 25)));
+    if (rangeEl) rangeEl.value = String(Math.min(200, Math.max(80, Math.round(pct / 5) * 5)));
 
     document.querySelectorAll('.font-preset-btn').forEach((btn) => {
       const btnPct = Number(btn.dataset.fontPct);
-      btn.classList.toggle('active', Math.abs(btnPct - pct) <= 12);
+      btn.classList.toggle('active', Math.abs(btnPct - pct) <= 2);
     });
   }
 

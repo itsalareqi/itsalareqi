@@ -584,6 +584,14 @@
 
             <div id="logTimelineList" class="timeline-stack"></div>
           </div>
+
+          <button type="button" id="wipeAllUserDataBtn" class="btn btn-danger btn-block">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+            <span>حذف جميع بياناتي (الجهاز والسيرفر)</span>
+          </button>
         </div>
       </section>
 
@@ -1142,26 +1150,26 @@
         </button>
       </div>
       <div class="sheet-body form-stack">
-        <p class="body-text muted-text">كبّر حجم النصوص والأيقونات في كامل التطبيق والمحادثة من 100% حتى 500% لقراءة مريحة على أي شاشة.</p>
+        <p class="body-text muted-text">اضبط حجم الخط بدقة بنسبة 5% لكل خطوة من 80% حتى 200%.</p>
         <div class="font-preview-box">
           <span class="sub-label">معاينة مباشرة:</span>
           <p class="body-text font-preview-sample">الطماطم بحالة جيدة — افحص رطوبة التربة قبل الري.</p>
         </div>
         <div class="font-slider-wrap">
-          <input type="range" id="fontRangeInput" class="font-range-slider" min="100" max="500" step="25" value="100" aria-label="شريط حجم الخط" />
+          <input type="range" id="fontRangeInput" class="font-range-slider" min="80" max="200" step="5" value="100" aria-label="شريط حجم الخط" />
         </div>
         <div class="font-presets-grid">
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="80">80%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="95">95%</button>
           <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="100">100%</button>
-          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="150">150%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="115">115%</button>
+          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="140">140%</button>
           <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="200">200%</button>
-          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="300">300%</button>
-          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="400">400%</button>
-          <button type="button" class="mini-pill-btn font-preset-btn" data-font-pct="500">500%</button>
         </div>
         <div class="font-control-row">
-          <button type="button" id="fontDecreaseBtn" class="btn btn-neutral font-step-btn">تصغير (أ-)</button>
+          <button type="button" id="fontDecreaseBtn" class="btn btn-neutral font-step-btn">-5%</button>
           <span id="fontScaleBadge" class="badge badge-green font-scale-pill">100%</span>
-          <button type="button" id="fontIncreaseBtn" class="btn btn-primary font-step-btn">تكبير (أ+)</button>
+          <button type="button" id="fontIncreaseBtn" class="btn btn-primary font-step-btn">+5%</button>
         </div>
         <button type="button" id="fontResetBtn" class="btn btn-neutral btn-block">استعادة الحجم الافتراضي (100%)</button>
       </div>
