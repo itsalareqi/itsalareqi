@@ -808,22 +808,51 @@ function getUserSessionState(sessionId, incomingContext = {}) {
   return sess;
 }
 
+function formatLogCategoryAr(cat) {
+  if (cat === 'pesticide') return 'رش مبيد';
+  if (cat === 'fertilizer') return 'تسميد';
+  if (cat === 'irrigation') return 'ري / سقيا';
+  if (cat === 'field') return 'عملية حقلية';
+  return String(cat || 'عملية زراعية');
+}
+
+function buildRecentLogsReadable(recentLogs = []) {
+  if (!Array.isArray(recentLogs) || recentLogs.length === 0) return [];
+  return recentLogs.slice(0, 12).map((l) => {
+    const phiNum = Number(l.phiDays || 0);
+    return {
+      date: String(l.date || ''),
+      type_ar: formatLogCategoryAr(l.category),
+      title: String(l.title || ''),
+      detail: String(l.detail || '').slice(0, 140),
+      phi_days: phiNum > 0 ? phiNum : 0
+    };
+  });
+}
+
 function buildFarmContextSummary(userSession, incomingContext = {}, ultraCompact = false) {
   const loc = userSession.location || incomingContext.location || null;
   const crop = userSession.crop || incomingContext.crop || null;
   const weather = userSession.weather || incomingContext.weather || null;
   const phiStatus = incomingContext.phiStatus || null;
+  const formattedLogs = buildRecentLogsReadable(incomingContext.recentLogs);
 
   if (ultraCompact) {
+    const logsText = formattedLogs.length
+      ? formattedLogs
+          .slice(0, 6)
+          .map((x) => `[${x.date}] ${x.type_ar}: ${x.title}${x.detail ? ` (${x.detail})` : ''}${x.phi_days ? ` - أمان ${x.phi_days}ي` : ''}`)
+          .join(' | ')
+      : 'لا توجد عمليات مسجلة بعد';
     return {
       loc: loc ? loc.name : null,
       crop: crop ? `${crop.type === 'potato' ? 'بطاطس' : 'طماطم'} (${crop.variety || ''}, عمر ${crop.ageDays || 0} يوم, ري ${crop.irrigationType || ''}, ملوحة:${crop.salinity ? 'نعم' : 'لا'})` : null,
       weather: weather ? `حرارة ${weather.temp}م، رطوبة ${weather.humidity}%، رياح ${weather.wind}كم/س، صغرى ${weather.minTemp}م` : null,
-      phiBlocked: phiStatus && phiStatus.isBlocked ? `${phiStatus.remainingDays} يوم` : 'آمن'
+      phiBlocked: phiStatus && phiStatus.isBlocked ? `${phiStatus.remainingDays} يوم` : 'آمن',
+      recentLogsText: logsText
     };
   }
 
-  const recentLogs = Array.isArray(incomingContext.recentLogs) ? incomingContext.recentLogs.slice(0, 5) : [];
   const stageRef = getStageReferenceForCrop(crop, loc);
 
   return {
@@ -851,12 +880,8 @@ function buildFarmContextSummary(userSession, incomingContext = {}, ultraCompact
         }
       : null,
     phiStatus,
-    recentLogs: recentLogs.map((l) => ({
-      date: l.date,
-      category: l.category,
-      title: l.title,
-      phiDays: l.phiDays || 0
-    }))
+    recentLogsCount: formattedLogs.length,
+    recentLogs: formattedLogs
   };
 }
 
@@ -1536,6 +1561,7 @@ export default async function handler(req, res) {
         ? 'قدّم شرحاً عملياً منظماً في نقاط واضحة (130 إلى 190 كلمة).'
         : 'ابدأ بالمفيد مباشرة باختصار مركز (75 إلى 120 كلمة): التشخيص، السبب، الوقاية والعلاج الفوري، وتنبيه الأمان.',
       'قواعد السلامة: الوقاية قبل المبيد؛ الحالات الفسيولوجية لا تحتاج مبيداً؛ عند ذكر مبيد اذكر المادة الفعالة بالعربية وفترة الأمان ومنع خلط الكالسيوم مع الفوسفور أو الكبريت؛ يُمنع إعطاء جرعة تسميد رقمية ثابتة أو جدول ري ثابت بالأيام دون فحص.',
+      'قاعدة السجل الزراعي: إذا سأل المزارع عن السجل الزراعي أو آخر العمليات التي أضافها (مثل السماد أو الرش أو الري أو فترة الأمان)، اقرأ حقل recentLogs من ملف مزرعة المستخدم بدقة واذكر العمليات وتواريخها وتفاصيلها واربطها بحالة المحصول والطقس وفترات الأمان. أما إذا كان recentLogs فارغاً فأخبره أنه لم يضف عمليات في السجل بعد.',
       `ملف مزرعة المستخدم: ${JSON.stringify(farmSummary)}`,
       imageBase64
         ? [
@@ -1555,8 +1581,8 @@ export default async function handler(req, res) {
 
     const gemmaCompactInstruction = [
       'أنت "صديق المزارع الذكي"، مرشد زراعي للطماطم والبطاطس في اليمن. أجب بالعربية فقط باختصار (75-120 كلمة) دون مقدمات أو كلمات إنجليزية.',
-      'الوقاية قبل المبيد، اذكر المادة الفعالة وفترة الأمان عند الحاجة، امنع خلط الكالسيوم مع الفوسفور أو الكبريت، ولا تعطِ جرعة تسميد أو جدول ري ثابت دون فحص.',
-      `الحقل: ${JSON.stringify(compactFarm)}`,
+      'الوقاية قبل المبيد، اذكر المادة الفعالة وفترة الأمان عند الحاجة، امنع خلط الكالسيوم مع الفوسفور أو الكبريت، ولا تعطِ جرعة تسميد أو جدول ري ثابت دون فحص. إذا سأل عن السجل أو آخر العمليات فاذكرها من recentLogs واربطها بالمحصول والطقس.',
+      `الحقل والسجل: ${JSON.stringify(compactFarm)}`,
       matchedDialect.length ? `لهجة محلية: ${matchedDialect.join(' | ')}` : '',
       matchedDiseases.length ? `أمراض مرجعية: ${JSON.stringify(matchedDiseases.slice(0, 2))}` : '',
       imageBase64 ? `فحص صورة: حدد المحصول والجزء المصاب والتشخيص والعلاج باختصار. الفهرس: ${buildCompactDiseaseIndex(true)}` : ''

@@ -1886,7 +1886,7 @@
               ageDays: calculateDaysBetween(state.crop.plantingDate)
             },
             phiStatus: getActivePhiStatus(),
-            recentLogs: state.logs.slice(0, 6)
+            recentLogs: state.logs.slice(0, 12)
           }
         })
       });
@@ -2284,7 +2284,7 @@
           }
         : null,
       phiStatus: getActivePhiStatus(),
-      recentLogs: state.logs.slice(0, 6)
+      recentLogs: state.logs.slice(0, 12)
     };
 
     const overlayEl = userBubbleEl ? userBubbleEl.querySelector('.img-upload-overlay') : null;
@@ -4259,7 +4259,8 @@
             crop: state.crop
               ? { ...state.crop, ageDays: calculateDaysBetween(state.crop.plantingDate) }
               : null,
-            phiStatus: getActivePhiStatus()
+            phiStatus: getActivePhiStatus(),
+            recentLogs: state.logs.slice(0, 12)
           }
         })
       });
@@ -4662,7 +4663,9 @@
             weather: state.weather,
             crop: state.crop
               ? { ...state.crop, ageDays: calculateDaysBetween(state.crop.plantingDate) }
-              : null
+              : null,
+            phiStatus: getActivePhiStatus(),
+            recentLogs: state.logs.slice(0, 12)
           }
         })
       });
