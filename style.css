@@ -2925,3 +2925,234 @@ html[data-scale-tier="huge"] .location-pill span {
   max-width: none;
   white-space: normal;
 }
+
+
+/* ==========================================================================
+   V11 — Bulletproof Fixed Top Bar, Non-Clipped Bottom Nav & Clean Balance
+   ========================================================================== */
+:root {
+  --bar-mult: 1;
+  --actual-topbar-h: 58px;
+  --actual-bottomnav-h: 66px;
+}
+
+html,
+body {
+  overflow-x: clip !important;
+}
+
+.app-shell {
+  overflow-x: clip !important;
+  min-height: 100dvh;
+}
+
+/* Fixed Top Bar: NEVER disappears on scroll on any mobile/desktop browser */
+.top-bar {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  z-index: 55 !important;
+  height: auto !important;
+  min-height: var(--topbar-h);
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap !important;
+  box-shadow: 0 4px 16px rgba(15, 30, 38, 0.18);
+}
+
+@media (min-width: 768px) {
+  .top-bar {
+    padding: 10px max(24px, calc((100vw - 1040px) / 2)) !important;
+  }
+}
+
+.brand-group {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.top-bar .app-title {
+  font-size: calc(15px * var(--bar-mult, 1)) !important;
+  line-height: 1.3 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.top-bar .location-pill {
+  font-size: calc(12px * var(--bar-mult, 1)) !important;
+  line-height: 1.25 !important;
+  padding: 5px 10px !important;
+  flex-shrink: 0;
+}
+
+.top-bar .location-pill span {
+  max-width: 110px;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.top-bar .header-guide-btn {
+  width: calc(32px * var(--bar-mult, 1)) !important;
+  height: calc(32px * var(--bar-mult, 1)) !important;
+}
+
+.top-bar .header-guide-btn svg,
+.top-bar .location-pill svg {
+  width: calc(14px * var(--bar-mult, 1)) !important;
+  height: calc(14px * var(--bar-mult, 1)) !important;
+}
+
+.top-bar #brandLogoSvg {
+  width: calc(28px * var(--bar-mult, 1)) !important;
+  height: calc(28px * var(--bar-mult, 1)) !important;
+}
+
+/* Fixed Bottom Nav: Full-width flush, ZERO clipping or horizontal shift */
+.bottom-nav {
+  position: fixed !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  transform: none !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  z-index: 55 !important;
+  height: auto !important;
+  min-height: var(--bottomnav-h);
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+  overflow: visible !important;
+}
+
+.bottom-nav-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  height: auto !important;
+  min-height: 54px;
+}
+
+.bottom-nav .nav-tab {
+  padding: 6px 4px !important;
+  gap: 3px;
+}
+
+.bottom-nav .nav-label {
+  font-size: calc(11.5px * var(--bar-mult, 1)) !important;
+  line-height: 1.25 !important;
+  white-space: nowrap !important;
+}
+
+.bottom-nav .nav-icon svg {
+  width: calc(20px * var(--bar-mult, 1)) !important;
+  height: calc(20px * var(--bar-mult, 1)) !important;
+}
+
+/* Exact safe spacing for main content & chat screen */
+.views-container {
+  padding-top: var(--actual-topbar-h, 58px) !important;
+  padding-bottom: calc(var(--actual-bottomnav-h, 66px) + 20px) !important;
+}
+
+body.chat-tab-active .views-container {
+  padding-bottom: var(--actual-bottomnav-h, 66px) !important;
+}
+
+#view-chat.active {
+  display: flex !important;
+  flex-direction: column;
+  height: calc(100dvh - var(--actual-topbar-h, 58px) - var(--actual-bottomnav-h, 66px)) !important;
+  min-height: 360px;
+  overflow: hidden;
+}
+
+.chat-layout {
+  flex: 1 1 auto !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.chat-messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chat-dock {
+  flex-shrink: 0;
+}
+
+.toast-container {
+  top: calc(var(--actual-topbar-h, 58px) + 10px) !important;
+}
+
+
+/* ==========================================================================
+   V12 — Gemini TTS Loading State & Voice API Waveform UI
+   ========================================================================== */
+.msg-audio-btn.loading-audio {
+  background-color: var(--green-tint);
+  border-color: var(--green-primary);
+  color: var(--green-primary);
+  animation: audioPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes audioPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.voice-api-recording-ui {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 110px;
+  text-align: center;
+}
+
+.voice-wave-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+}
+
+.voice-wave-bars span {
+  display: block;
+  width: 5px;
+  height: 12px;
+  border-radius: 999px;
+  background-color: var(--green-primary);
+  animation: waveBarBounce 0.9s ease-in-out infinite;
+}
+
+.voice-wave-bars span:nth-child(2) { animation-delay: 0.15s; background-color: var(--amber-accent); }
+.voice-wave-bars span:nth-child(3) { animation-delay: 0.3s; }
+.voice-wave-bars span:nth-child(4) { animation-delay: 0.45s; background-color: var(--amber-accent); }
+.voice-wave-bars span:nth-child(5) { animation-delay: 0.6s; }
+
+@keyframes waveBarBounce {
+  0%, 100% { height: 10px; }
+  50% { height: 34px; }
+}
+
+.voice-timer-label {
+  font-size: calc(18px * var(--text-mult, 1));
+  font-weight: 800;
+  color: var(--navy-primary);
+  font-variant-numeric: tabular-nums;
+}

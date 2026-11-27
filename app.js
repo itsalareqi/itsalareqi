@@ -467,42 +467,63 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Arabic Text-to-Speech (Read AI Response Aloud)
+  // 8. Natural Arabic Voice TTS via Gemini TTS API (Cached + Browser Fallback)
   // --------------------------------------------------------------------------
+  const ttsAudioCache = new Map();
+  let activeTtsAudio = null;
+  let activeTtsFetchController = null;
+
+  function resetAudioButtonUI(btnEl) {
+    if (!btnEl) return;
+    btnEl.classList.remove('speaking', 'loading-audio');
+    btnEl.innerHTML = `${getSvgIcon('speaker')}<span>استماع للرد</span>`;
+  }
+
   function stopActiveSpeech() {
+    if (activeTtsFetchController) {
+      try {
+        activeTtsFetchController.abort();
+      } catch (_) {}
+      activeTtsFetchController = null;
+    }
+    if (activeTtsAudio) {
+      try {
+        activeTtsAudio.pause();
+        activeTtsAudio.currentTime = 0;
+        activeTtsAudio.onended = null;
+        activeTtsAudio.onerror = null;
+      } catch (_) {}
+      activeTtsAudio = null;
+    }
     if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
-      } catch {
-        // Ignore synthesis cancel errors
-      }
+      } catch (_) {}
     }
     if (state.activeSpeakingBtn) {
-      state.activeSpeakingBtn.classList.remove('speaking');
-      state.activeSpeakingBtn.innerHTML = `${getSvgIcon('speaker')}<span>استماع للرد</span>`;
+      resetAudioButtonUI(state.activeSpeakingBtn);
       state.activeSpeakingBtn = null;
     }
   }
 
-  function toggleSpeakAiReply(rawText, buttonEl) {
+  function base64ToBlobUrl(base64Str, mimeType) {
+    const binary = atob(base64Str);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+    return URL.createObjectURL(blob);
+  }
+
+  function playBrowserSpeechFallback(cleanSpeechText, buttonEl) {
     if (!('speechSynthesis' in window)) {
-      showToast('القراءة الصوتية غير مدعومة في هذا المتصفح', 'warn');
+      resetAudioButtonUI(buttonEl);
+      state.activeSpeakingBtn = null;
+      showToast('تعذر تشغيل الصوت حالياً، يرجى المحاولة لاحقاً.', 'warn');
       return;
     }
-
-    const wasSameButton = state.activeSpeakingBtn === buttonEl;
-    stopActiveSpeech();
-
-    if (wasSameButton) {
-      return;
-    }
-
-    const cleanSpeechText = String(rawText)
-      .replace(/[#*`>_~-]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (!cleanSpeechText) return;
 
     const utterance = new SpeechSynthesisUtterance(cleanSpeechText);
     utterance.lang = 'ar-SA';
@@ -511,28 +532,120 @@
 
     const voices = window.speechSynthesis.getVoices();
     const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ar'));
-    if (arabicVoice) {
-      utterance.voice = arabicVoice;
-    }
+    if (arabicVoice) utterance.voice = arabicVoice;
 
     state.activeSpeakingBtn = buttonEl;
+    buttonEl.classList.remove('loading-audio');
     buttonEl.classList.add('speaking');
     buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
 
     utterance.onend = () => {
-      if (state.activeSpeakingBtn === buttonEl) {
-        stopActiveSpeech();
-      }
+      if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
     };
-
     utterance.onerror = () => {
-      if (state.activeSpeakingBtn === buttonEl) {
-        stopActiveSpeech();
+      if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
+    };
+    window.speechSynthesis.speak(utterance);
+  }
+
+  async function toggleSpeakAiReply(rawText, buttonEl) {
+    const wasSameButton = state.activeSpeakingBtn === buttonEl;
+    stopActiveSpeech();
+    if (wasSameButton) return;
+
+    const cleanSpeechText = String(rawText)
+      .replace(/[#*`>_~-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleanSpeechText) return;
+
+    const cacheKey = cleanSpeechText.slice(0, 720);
+
+    // Pre-create Audio element inside user gesture so mobile browsers allow playback
+    const audioEl = new Audio();
+    audioEl.preload = 'auto';
+
+    const playBlobUrl = async (blobUrl) => {
+      activeTtsAudio = audioEl;
+      audioEl.src = blobUrl;
+      state.activeSpeakingBtn = buttonEl;
+      buttonEl.classList.remove('loading-audio');
+      buttonEl.classList.add('speaking');
+      buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
+
+      audioEl.onended = () => {
+        if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
+      };
+      audioEl.onerror = () => {
+        if (state.activeSpeakingBtn === buttonEl) {
+          stopActiveSpeech();
+          playBrowserSpeechFallback(cleanSpeechText, buttonEl);
+        }
+      };
+
+      try {
+        await audioEl.play();
+      } catch (_) {
+        // Autoplay restriction after async fetch: keep cached so second tap plays instantly
+        if (state.activeSpeakingBtn === buttonEl) {
+          buttonEl.classList.remove('speaking', 'loading-audio');
+          buttonEl.innerHTML = `${getSvgIcon('speaker')}<span>تشغيل الصوت</span>`;
+          state.activeSpeakingBtn = null;
+          showToast('الصوت جاهز — اضغط «تشغيل الصوت» للاستماع.', 'success', 2600);
+        }
       }
-      showToast('تعذر تشغيل القراءة الصوتية على هذا الجهاز', 'warn');
     };
 
-    window.speechSynthesis.speak(utterance);
+    // 1. Instant playback from cache (0 API calls!)
+    if (ttsAudioCache.has(cacheKey)) {
+      await playBlobUrl(ttsAudioCache.get(cacheKey));
+      return;
+    }
+
+    // 2. Request natural Arabic TTS from Google Gemini TTS API
+    state.activeSpeakingBtn = buttonEl;
+    buttonEl.classList.add('loading-audio');
+    buttonEl.innerHTML = `${getSvgIcon('sparkle')}<span>جاري تجهيز الصوت...</span>`;
+
+    const controller = new AbortController();
+    activeTtsFetchController = controller;
+
+    try {
+      const resp = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          mode: 'tts',
+          text: cleanSpeechText
+        })
+      });
+
+      if (state.activeSpeakingBtn !== buttonEl) return;
+
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.ok && data.audioBase64) {
+          const blobUrl = base64ToBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+          ttsAudioCache.set(cacheKey, blobUrl);
+          activeTtsFetchController = null;
+          await playBlobUrl(blobUrl);
+          return;
+        }
+      }
+
+      // Fallback to device TTS only if all 4 Gemini TTS models reached daily quota
+      activeTtsFetchController = null;
+      showToast('تم استهلاك حصة النطق الذكي لهذا اليوم؛ جاري التشغيل بالصوت الاحتياطي.', 'warn', 3200);
+      playBrowserSpeechFallback(cleanSpeechText, buttonEl);
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (state.activeSpeakingBtn === buttonEl) {
+        activeTtsFetchController = null;
+        playBrowserSpeechFallback(cleanSpeechText, buttonEl);
+      }
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -797,6 +910,8 @@
     views.forEach((view) => {
       view.classList.toggle('active', view.dataset.view === tabName);
     });
+    document.body.classList.toggle('chat-tab-active', tabName === 'chat');
+    syncFixedBarHeights();
 
     if (tabName === 'chat') {
       const list = document.getElementById('chatMessagesList');
@@ -1975,8 +2090,15 @@
   }
 
   // --------------------------------------------------------------------------
-  // 15. Centered Voice Modal — Zero-Duplication Android Chrome Engine
+  // 15. Centered Voice Modal — Gemini Audio Transcribe API + Browser Fallback
   // --------------------------------------------------------------------------
+  let mediaRecorderInstance = null;
+  let mediaStreamInstance = null;
+  let recordedAudioChunks = [];
+  let voiceTimerInterval = null;
+  let voiceElapsedSeconds = 0;
+  let voiceModeActive = 'none'; // 'api' | 'browser' | 'none'
+
   function mergeWithoutOverlap(baseStr, additionStr) {
     const base = baseStr.replace(/\s+/g, ' ').trim();
     const add = additionStr.replace(/\s+/g, ' ').trim();
@@ -2004,12 +2126,38 @@
     return uniqueRemainder ? `${base} ${uniqueRemainder}` : base;
   }
 
+  function insertTranscribedTextIntoChat(finalText) {
+    const clean = String(finalText || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const input = document.getElementById('chatTextInput');
+    if (!input) return;
+    const existing = input.value.trim();
+    input.value = existing ? `${existing} ${clean}` : clean;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+    detectYemeniTerms(input.value);
+  }
+
   function renderVoiceTranscriptBox() {
     const box = document.getElementById('voiceTranscriptBox');
     if (!box) return;
 
-    const combinedDisplay = mergeWithoutOverlap(state.committedText, state.livePhraseText);
+    if (voiceModeActive === 'api') {
+      const mm = String(Math.floor(voiceElapsedSeconds / 60)).padStart(2, '0');
+      const ss = String(voiceElapsedSeconds % 60).padStart(2, '0');
+      box.innerHTML = `
+        <div class="voice-api-recording-ui">
+          <div class="voice-wave-bars" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <strong class="voice-timer-label">${mm}:${ss}</strong>
+          <span class="voice-placeholder">تحدث بلهجتك بحرية، ثم اضغط «إيقاف وإدراج النص»</span>
+        </div>
+      `;
+      return;
+    }
 
+    const combinedDisplay = mergeWithoutOverlap(state.committedText, state.livePhraseText);
     if (!combinedDisplay) {
       box.innerHTML = '<span class="voice-placeholder">ابدأ الكلام وسيظهر النص هنا مباشرة...</span>';
     } else {
@@ -2018,8 +2166,122 @@
     }
   }
 
+  function cleanupMediaStream() {
+    if (voiceTimerInterval) {
+      clearInterval(voiceTimerInterval);
+      voiceTimerInterval = null;
+    }
+    if (mediaStreamInstance) {
+      try {
+        mediaStreamInstance.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      mediaStreamInstance = null;
+    }
+    mediaRecorderInstance = null;
+  }
+
+  function blobToBase64Data(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Read audio failed'));
+      reader.onloadend = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx !== -1 ? res.slice(idx + 1) : res);
+      };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function transcribeRecordedAudioViaApi(audioBlob) {
+    const modal = document.getElementById('voiceModal');
+    const titleEl = document.getElementById('voiceModalTitle');
+    const box = document.getElementById('voiceTranscriptBox');
+    const stopBtn = document.getElementById('stopVoiceBtn');
+    const cancelBtn = document.getElementById('cancelVoiceBtn');
+
+    if (titleEl) titleEl.textContent = 'جاري تحويل صوتك إلى نص بدقة...';
+    if (box) {
+      box.innerHTML = '<span class="voice-placeholder">يتم الآن تفريغ التسجيل الصوتي بلهجتك عبر الذكاء الاصطناعي...</span>';
+    }
+    if (stopBtn) stopBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+
+    try {
+      const base64Audio = await blobToBase64Data(audioBlob);
+      const mimeType = (audioBlob.type || 'audio/webm').split(';')[0];
+
+      const resp = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'transcribe',
+          audioBase64: base64Audio,
+          audioMimeType: mimeType
+        })
+      });
+
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.ok && data.transcript) {
+          insertTranscribedTextIntoChat(data.transcript);
+          showToast('تم تحويل صوتك إلى نص بنجاح', 'success', 2400);
+        } else {
+          showToast('لم نلتقط كلاماً واضحاً، حاول التحدث بصوت أوضح.', 'warn', 3400);
+        }
+      } else {
+        showToast('تعذر تفريغ الصوت الآن، حاول مرة أخرى أو اكتب سؤالك.', 'warn', 3600);
+      }
+    } catch (_) {
+      showToast('تعذر الاتصال بخدمة التفريغ الصوتي؛ تحقق من الإنترنت.', 'warn', 3600);
+    } finally {
+      if (stopBtn) stopBtn.disabled = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (titleEl) titleEl.textContent = 'جاري الاستماع... تحدث بلهجتك';
+      if (modal) modal.classList.add('hidden');
+      voiceModeActive = 'none';
+      recordedAudioChunks = [];
+    }
+  }
+
   function stopVoiceModal(applyTextToChat = true) {
     state.isRecording = false;
+
+    if (voiceModeActive === 'api') {
+      const recorder = mediaRecorderInstance;
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.onstop = () => {
+          const chunksCopy = recordedAudioChunks.slice();
+          const mimeType = recorder.mimeType || 'audio/webm';
+          cleanupMediaStream();
+          if (applyTextToChat && chunksCopy.length > 0) {
+            const audioBlob = new Blob(chunksCopy, { type: mimeType });
+            if (audioBlob.size > 800) {
+              transcribeRecordedAudioViaApi(audioBlob);
+              return;
+            }
+          }
+          const modal = document.getElementById('voiceModal');
+          if (modal) modal.classList.add('hidden');
+          voiceModeActive = 'none';
+          recordedAudioChunks = [];
+        };
+        try {
+          recorder.stop();
+        } catch (_) {
+          cleanupMediaStream();
+          const modal = document.getElementById('voiceModal');
+          if (modal) modal.classList.add('hidden');
+          voiceModeActive = 'none';
+        }
+      } else {
+        cleanupMediaStream();
+        const modal = document.getElementById('voiceModal');
+        if (modal) modal.classList.add('hidden');
+        voiceModeActive = 'none';
+      }
+      return;
+    }
 
     if (state.recognitionInstance) {
       try {
@@ -2027,9 +2289,7 @@
         state.recognitionInstance.onerror = null;
         state.recognitionInstance.onend = null;
         state.recognitionInstance.abort();
-      } catch {
-        // Ignore abort errors
-      }
+      } catch (_) {}
       state.recognitionInstance = null;
     }
 
@@ -2038,19 +2298,85 @@
 
     if (applyTextToChat) {
       const finalCombined = mergeWithoutOverlap(state.committedText, state.livePhraseText);
-
       if (finalCombined) {
-        const input = document.getElementById('chatTextInput');
-        const existing = input.value.trim();
-        input.value = existing ? `${existing} ${finalCombined}` : finalCombined;
-        input.style.height = 'auto';
-        input.style.height = `${Math.min(input.scrollHeight, 92)}px`;
-        detectYemeniTerms(input.value);
+        insertTranscribedTextIntoChat(finalCombined);
       }
     }
 
     state.committedText = '';
     state.livePhraseText = '';
+    voiceModeActive = 'none';
+  }
+
+  function startBrowserSpeechFallback(SpeechRecognition, voiceModal) {
+    voiceModeActive = 'browser';
+    state.isRecording = true;
+    state.committedText = '';
+    state.livePhraseText = '';
+    const titleEl = document.getElementById('voiceModalTitle');
+    if (titleEl) titleEl.textContent = 'جاري الاستماع... تحدث بلهجتك';
+    renderVoiceTranscriptBox();
+    voiceModal.classList.remove('hidden');
+
+    const spawnSingleUtteranceSession = () => {
+      if (!state.isRecording) return;
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'ar-YE';
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      state.recognitionInstance = recognition;
+
+      recognition.onresult = (event) => {
+        if (!state.isRecording) return;
+        const latestIdx = event.results.length - 1;
+        const transcript = event.results[latestIdx][0].transcript.replace(/\s+/g, ' ').trim();
+        state.livePhraseText = transcript;
+        renderVoiceTranscriptBox();
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          stopVoiceModal(false);
+          showToast(
+            'يرجى السماح بصلاحية الميكروفون للمتصفح لاستخدام الإدخال الصوتي.',
+            'error',
+            4800
+          );
+        } else if (event.error === 'audio-capture') {
+          stopVoiceModal(false);
+          showToast('تعذر الوصول إلى ميكروفون الهاتف — تأكد أنه غير مستخدم في تطبيق آخر.', 'error', 4600);
+        }
+      };
+
+      recognition.onend = () => {
+        if (!state.isRecording) return;
+        if (state.livePhraseText) {
+          state.committedText = mergeWithoutOverlap(state.committedText, state.livePhraseText);
+          state.livePhraseText = '';
+          renderVoiceTranscriptBox();
+        }
+        setTimeout(() => {
+          if (state.isRecording) {
+            try {
+              spawnSingleUtteranceSession();
+            } catch (_) {
+              stopVoiceModal(true);
+            }
+          }
+        }, 90);
+      };
+
+      try {
+        recognition.start();
+      } catch (_) {
+        stopVoiceModal(false);
+        showToast('تعذر الوصول إلى ميكروفون الهاتف.', 'error', 4400);
+      }
+    };
+
+    spawnSingleUtteranceSession();
   }
 
   function setupVoiceRecognition() {
@@ -2062,94 +2388,80 @@
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    micBtn.addEventListener('click', () => {
-      if (!SpeechRecognition) {
-        showToast(
-          'يرجى السماح بصلاحية الميكروفون للمتصفح لاستخدام الإدخال الصوتي، أو تأكد من فتح التطبيق عبر رابط آمن.',
-          'warn',
-          4800
-        );
-        return;
-      }
-
+    micBtn.addEventListener('click', async () => {
       if (state.isRecording) return;
-
       stopActiveSpeech();
-      state.isRecording = true;
-      state.committedText = '';
-      state.livePhraseText = '';
-      renderVoiceTranscriptBox();
-      voiceModal.classList.remove('hidden');
 
-      const spawnSingleUtteranceSession = () => {
-        if (!state.isRecording) return;
+      const canUseMediaRecorder =
+        navigator.mediaDevices &&
+        typeof navigator.mediaDevices.getUserMedia === 'function' &&
+        typeof window.MediaRecorder !== 'undefined';
 
-        const recognition = new SpeechRecognition();
-        recognition.lang = 'ar-YE';
-        recognition.continuous = false;
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
-        state.recognitionInstance = recognition;
+      if (canUseMediaRecorder) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaStreamInstance = stream;
+          recordedAudioChunks = [];
 
-        recognition.onresult = (event) => {
-          if (!state.isRecording) return;
-          const latestIdx = event.results.length - 1;
-          const transcript = event.results[latestIdx][0].transcript.replace(/\s+/g, ' ').trim();
-          state.livePhraseText = transcript;
+          const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+          const chosenType = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+          const recOptions = chosenType
+            ? { mimeType: chosenType, audioBitsPerSecond: 32000 }
+            : { audioBitsPerSecond: 32000 };
+
+          const recorder = new MediaRecorder(stream, recOptions);
+          mediaRecorderInstance = recorder;
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              recordedAudioChunks.push(ev.data);
+            }
+          };
+
+          voiceModeActive = 'api';
+          state.isRecording = true;
+          voiceElapsedSeconds = 0;
+
+          const titleEl = document.getElementById('voiceModalTitle');
+          if (titleEl) titleEl.textContent = 'جاري التسجيل الصوتي... تحدث بلهجتك';
+          const stopLabel = stopBtn ? stopBtn.querySelector('span') : null;
+          if (stopLabel) stopLabel.textContent = 'إيقاف وإدراج النص';
+
           renderVoiceTranscriptBox();
-        };
+          voiceModal.classList.remove('hidden');
 
-        recognition.onerror = (event) => {
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-            stopVoiceModal(false);
+          recorder.start(250);
+          voiceTimerInterval = setInterval(() => {
+            voiceElapsedSeconds += 1;
+            renderVoiceTranscriptBox();
+            if (voiceElapsedSeconds >= 45) {
+              stopVoiceModal(true);
+            }
+          }, 1000);
+          return;
+        } catch (err) {
+          cleanupMediaStream();
+          if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
             showToast(
-              'يرجى السماح بصلاحية الميكروفون للمتصفح لاستخدام الإدخال الصوتي، أو تأكد من فتح التطبيق عبر رابط آمن.',
-              'error',
-              5000
-            );
-          } else if (event.error === 'audio-capture') {
-            stopVoiceModal(false);
-            showToast(
-              'تعذر الوصول إلى ميكروفون الهاتف — تأكد أنه غير مستخدم في تطبيق آخر.',
+              'يرجى السماح بصلاحية الميكروفون للمتصفح لاستخدام الإدخال الصوتي.',
               'error',
               4800
             );
+            return;
           }
-        };
-
-        recognition.onend = () => {
-          if (!state.isRecording) return;
-
-          if (state.livePhraseText) {
-            state.committedText = mergeWithoutOverlap(state.committedText, state.livePhraseText);
-            state.livePhraseText = '';
-            renderVoiceTranscriptBox();
-          }
-
-          setTimeout(() => {
-            if (state.isRecording) {
-              try {
-                spawnSingleUtteranceSession();
-              } catch {
-                stopVoiceModal(true);
-              }
-            }
-          }, 90);
-        };
-
-        try {
-          recognition.start();
-        } catch {
-          stopVoiceModal(false);
-          showToast(
-            'تعذر الوصول إلى ميكروفون الهاتف — تأكد أنه غير مستخدم في تطبيق آخر.',
-            'error',
-            4800
-          );
+          // Fall through to browser SpeechRecognition if MediaRecorder fails
         }
-      };
+      }
 
-      spawnSingleUtteranceSession();
+      if (SpeechRecognition) {
+        startBrowserSpeechFallback(SpeechRecognition, voiceModal);
+      } else {
+        showToast(
+          'يرجى السماح بصلاحية الميكروفون للمتصفح أو فتح التطبيق عبر رابط آمن.',
+          'warn',
+          4800
+        );
+      }
     });
 
     if (stopBtn) {
@@ -2690,6 +3002,8 @@
     // Font Size Settings Sheet & Controls (100% -> 500% + Slider + Presets)
     document.getElementById('openFontSettingsBtn').addEventListener('click', () => {
       applyFontScalePx(getSavedFontPx());
+    syncFixedBarHeights();
+    window.addEventListener('resize', syncFixedBarHeights);
       openSheet('fontSizeSheet');
     });
     document.getElementById('fontIncreaseBtn').addEventListener('click', () => {
@@ -2778,6 +3092,7 @@
     const clamped = Math.min(67.5, Math.max(10.8, Number(pxVal) || 13.5));
     const mult = Math.min(5, Math.max(0.8, clamped / 13.5));
     const iconMult = Math.min(2.6, Math.max(0.9, 1 + (mult - 1) * 0.42));
+    const barMult = Math.min(1.4, Math.max(0.9, 1 + (mult - 1) * 0.14));
     const pct = Math.min(500, Math.max(80, Math.round(mult * 100)));
 
     let tier = 'normal';
@@ -2789,7 +3104,9 @@
     root.style.setProperty('--app-font-scale', `${clamped}px`);
     root.style.setProperty('--text-mult', String(mult.toFixed(3)));
     root.style.setProperty('--icon-mult', String(iconMult.toFixed(3)));
+    root.style.setProperty('--bar-mult', String(barMult.toFixed(3)));
     root.dataset.scaleTier = tier;
+    requestAnimationFrame(syncFixedBarHeights);
 
     try {
       localStorage.setItem(STORAGE_KEYS.FONT_PX, String(clamped));
@@ -2807,9 +3124,26 @@
     });
   }
 
+
+  function syncFixedBarHeights() {
+    const topBar = document.querySelector('.top-bar');
+    const bottomNav = document.querySelector('.bottom-nav');
+    const root = document.documentElement;
+    if (topBar) {
+      const h = Math.ceil(topBar.getBoundingClientRect().height);
+      if (h > 30) root.style.setProperty('--actual-topbar-h', `${h}px`);
+    }
+    if (bottomNav) {
+      const h = Math.ceil(bottomNav.getBoundingClientRect().height);
+      if (h > 30) root.style.setProperty('--actual-bottomnav-h', `${h}px`);
+    }
+  }
+
   function init() {
     state.chatHistory = loadUserChatHistory();
     applyFontScalePx(getSavedFontPx());
+    syncFixedBarHeights();
+    window.addEventListener('resize', syncFixedBarHeights);
     bindEvents();
     renderGovernorateGrid();
     renderVarietyChipsForCrop('tomato');
