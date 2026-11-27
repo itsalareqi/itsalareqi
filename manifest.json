@@ -1,0 +1,18 @@
+{
+  "name": "صديق المزارع الذكي",
+  "short_name": "صديق المزارع",
+  "description": "مساعدك الزراعي الذكي للطماطم والبطاطس في اليمن — طقس حي، تنبيهات، تشخيص ذكي وبث مباشر، وسجل أمان غذائي.",
+  "start_url": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#0F1E26",
+  "theme_color": "#0F1E26",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='44' fill='%230F1E26'/%3E%3Cpath d='M96 150V86' stroke='%23EDF1F2' stroke-width='11' stroke-linecap='round'/%3E%3Cpath d='M96 106C68 106 50 86 50 60C76 60 96 78 96 106Z' fill='%232E806B'/%3E%3Cpath d='M96 90C124 90 142 72 142 46C116 46 96 64 96 90Z' fill='%23DF7A35'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

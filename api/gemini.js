@@ -50,7 +50,7 @@ const BUILTIN_DIALECT_MAP = {
 };
 
 // ============================================================================
-// Dynamic Model Discovery + Smart Quota Cooldown Manager
+// Dynamic Model Discovery + Automatic Cooldown Skipping
 // ============================================================================
 const MODEL_CATALOG_CACHE = {
   fetchedAt: 0,
@@ -98,7 +98,7 @@ async function discoverAvailableModels(apiKey) {
   }
   try {
     const resp = await fetchWithTimeout(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=250',
       {
         method: 'GET',
         headers: { 'x-goog-api-key': apiKey }
@@ -108,27 +108,19 @@ async function discoverAvailableModels(apiKey) {
     if (resp.ok) {
       const data = await resp.json();
       const list = Array.isArray(data.models) ? data.models : [];
-      const usable = list
-        .filter((m) => {
-          const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-          return methods.includes('generateContent');
-        })
-        .map((m) => ({
-          id: String(m.name || '').replace(/^models\//, ''),
-          displayName: String(m.displayName || '')
-        }))
-        .filter((m) => m.id);
+      const usable = [];
+      const liveUsable = [];
 
-      const liveUsable = list
-        .filter((m) => {
-          const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-          return methods.includes('bidiGenerateContent');
-        })
-        .map((m) => ({
+      for (const m of list) {
+        const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        const entry = {
           id: String(m.name || '').replace(/^models\//, ''),
           displayName: String(m.displayName || '')
-        }))
-        .filter((m) => m.id);
+        };
+        if (!entry.id) continue;
+        if (methods.includes('generateContent')) usable.push(entry);
+        if (methods.includes('bidiGenerateContent')) liveUsable.push(entry);
+      }
 
       if (usable.length > 0 || liveUsable.length > 0) {
         MODEL_CATALOG_CACHE.models = usable;
@@ -180,7 +172,6 @@ function resolvePriorityModels(discoveredModels, priorityPatterns, staticFallbac
   return resolved.slice(0, maxCount);
 }
 
-// High-quota Flash Lite (500 RPD each) -> Gemma 4 (14.4K RPD each) -> Flash Reserve
 const TEXT_CHAT_PATTERNS = [
   /gemini[- ]?3\.5[- ]?flash[- ]?lite(?!.*(tts|image|live|transcribe))/,
   /gemini[- ]?3\.1[- ]?flash[- ]?lite(?!.*(tts|image|live|transcribe))/,
@@ -225,6 +216,20 @@ const VISION_STATIC = [
   'gemma-4-31b-it'
 ];
 
+const LIVE_AUDIO_PATTERNS = [
+  /gemini[- ]?2\.5[- ]?flash[- ]?native[- ]?audio/,
+  /gemini[- ]?3[- ]?flash[- ]?live/,
+  /gemini[- ]?3\.8[- ]?live(?!.*extended)/,
+  /gemini[- ]?2\.5[- ]?flash[- ]?live/,
+  /live/
+];
+
+const LIVE_AUDIO_STATIC = [
+  'gemini-2.5-flash-native-audio-preview-12-2025',
+  'gemini-2.5-flash-native-audio-preview-09-2025',
+  'gemini-2.5-flash-live-001'
+];
+
 const TTS_PATTERNS = [
   /gemini[- ]?3\.8[- ]?flash[- ]?tts/,
   /gemini[- ]?3\.8[- ]?flash[- ]?lite[- ]?tts/,
@@ -237,21 +242,6 @@ const TTS_STATIC = [
   'gemini-3.8-flash-lite-tts',
   'gemini-3.1-flash-tts-preview',
   'gemini-2.5-flash-preview-tts'
-];
-
-// Unlimited RPD Live Native Audio models (used for Live mode AND Unlimited TTS overflow!)
-const LIVE_AUDIO_PATTERNS = [
-  /gemini[- ]?2\.5[- ]?flash[- ]?native[- ]?audio/,
-  /gemini[- ]?3[- ]?flash[- ]?live/,
-  /gemini[- ]?3\.8[- ]?live(?!.*extended)/,
-  /gemini[- ]?2\.0[- ]?flash[- ]?live/
-];
-
-const LIVE_AUDIO_STATIC = [
-  'gemini-2.5-flash-native-audio-preview-12-2025',
-  'gemini-2.5-flash-native-audio-preview-09-2025',
-  'gemini-2.5-flash-native-audio-dialog',
-  'gemini-3-flash-live'
 ];
 
 const TRANSCRIBE_PATTERNS = [
@@ -279,9 +269,10 @@ function isLiteModel(modelId) {
 }
 
 // ============================================================================
-// PCM-to-WAV Encoder (Converts 24kHz 16-bit PCM to Browser-Ready WAV)
+// PCM-to-WAV Encoder
 // ============================================================================
-function pcmBufferToWavBase64(pcmBuf, sampleRate = 24000) {
+function pcmBuffersToWavBase64(pcmBuffers, sampleRate = 24000) {
+  const pcmBuf = Buffer.concat(pcmBuffers);
   const numChannels = 1;
   const bitsPerSample = 16;
   const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
@@ -309,145 +300,214 @@ function pcmBufferToWavBase64(pcmBuf, sampleRate = 24000) {
 function pcmBase64ToWavBase64(pcmBase64, mimeType = 'audio/L16;codec=pcm;rate=24000') {
   const rateMatch = String(mimeType || '').match(/rate=(\d+)/i);
   const sampleRate = rateMatch ? Math.max(8000, Math.min(48000, parseInt(rateMatch[1], 10))) : 24000;
-  return pcmBufferToWavBase64(Buffer.from(pcmBase64, 'base64'), sampleRate);
+  return pcmBuffersToWavBase64([Buffer.from(pcmBase64, 'base64')], sampleRate);
 }
 
 // ============================================================================
-// Server-Side Gemini Live Native Audio TTS (Unlimited RPD Overflow Engine!)
-// Runs on Vercel Node 22+ native WebSocket when the 40 dedicated TTS RPD fill up
+// Natural Arabic TTS via Server-Side Gemini Live WebSocket + REST TTS Cascade
+// (With Thinking Disabled so ZERO English reasoning leaks into audio or text)
 // ============================================================================
-async function synthesizeViaLiveNativeAudio(apiKey, modelId, textToSpeak, timeoutMs = 7500) {
-  if (typeof WebSocket !== 'function') {
-    return { ok: false, error: 'No native WebSocket in runtime' };
-  }
-
+function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 5800) {
   return new Promise((resolve) => {
+    if (typeof WebSocket !== 'function') {
+      return resolve({ ok: false, error: 'No server WebSocket' });
+    }
+
     let settled = false;
     const pcmChunks = [];
     let sampleRate = 24000;
+    let ws = null;
 
-    const finish = (resObj) => {
+    const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        if (ws && ws.readyState === WebSocket.OPEN) ws.close();
-      } catch (_) {}
-      resolve(resObj);
+      if (ws) {
+        try {
+          ws.close();
+        } catch (_) {}
+      }
+      resolve(result);
     };
 
-    const wsUrl =
-      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' +
-      encodeURIComponent(apiKey);
-
-    let ws;
     const timer = setTimeout(() => {
       if (pcmChunks.length > 0) {
-        const wavB64 = pcmBufferToWavBase64(Buffer.concat(pcmChunks), sampleRate);
-        finish({ ok: true, audioBase64: wavB64, mimeType: 'audio/wav', model: modelId });
+        finish({
+          ok: true,
+          audioBase64: pcmBuffersToWavBase64(pcmChunks, sampleRate),
+          mimeType: 'audio/wav',
+          model: modelId
+        });
       } else {
-        finish({ ok: false, error: 'Live TTS timeout' });
+        finish({ ok: false, error: `Live WS timeout (${modelId})` });
       }
     }, timeoutMs);
 
     try {
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
       ws = new WebSocket(wsUrl);
-    } catch (e) {
-      finish({ ok: false, error: e && e.message ? e.message : 'WS init error' });
-      return;
-    }
 
-    ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
+      ws.addEventListener('open', () => {
+        const setupMsg = {
           setup: {
             model: `models/${modelId}`,
             generationConfig: {
               responseModalities: ['AUDIO'],
               speechConfig: {
                 voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: 'Charon' }
+                  prebuiltVoiceConfig: {
+                    voiceName: 'Charon'
+                  }
                 }
               }
             },
             systemInstruction: {
               parts: [
                 {
-                  text: 'You are a strict Arabic text-to-speech reader. Read the exact Arabic text provided by the user aloud verbatim in a warm, natural, clear Arabic voice. Never add greetings, commentary, introductions, or extra words.'
+                  text: 'أنت قارئ نصوص عربي فصيح. انطق النص الذي يرسله المستخدم حرفياً وبصوت عربي طبيعي وواضح ودافئ، دون إضافة أي مقدمة أو تحية أو تعليق أو كلمة إنجليزية.'
                 }
               ]
             }
           }
-        })
-      );
-    };
+        };
+        ws.send(JSON.stringify(setupMsg));
+      });
 
-    ws.onmessage = async (event) => {
-      try {
-        let rawStr = '';
-        if (typeof event.data === 'string') {
-          rawStr = event.data;
-        } else if (event.data instanceof ArrayBuffer) {
-          rawStr = Buffer.from(event.data).toString('utf8');
-        } else if (event.data && typeof event.data.text === 'function') {
-          rawStr = await event.data.text();
-        } else {
-          rawStr = String(event.data || '');
-        }
+      ws.addEventListener('message', async (ev) => {
+        try {
+          let rawStr = '';
+          if (typeof ev.data === 'string') {
+            rawStr = ev.data;
+          } else if (ev.data && typeof ev.data.text === 'function') {
+            rawStr = await ev.data.text();
+          } else if (Buffer.isBuffer(ev.data)) {
+            rawStr = ev.data.toString('utf8');
+          } else if (ev.data instanceof ArrayBuffer) {
+            rawStr = Buffer.from(ev.data).toString('utf8');
+          }
+          if (!rawStr) return;
 
-        const msg = JSON.parse(rawStr);
+          const msg = JSON.parse(rawStr);
 
-        if (msg.setupComplete) {
-          ws.send(
-            JSON.stringify({
-              clientContent: {
-                turns: [
-                  {
-                    role: 'user',
-                    parts: [{ text: textToSpeak }]
-                  }
-                ],
-                turnComplete: true
+          if (msg.setupComplete) {
+            ws.send(
+              JSON.stringify({
+                clientContent: {
+                  turns: [{ role: 'user', parts: [{ text: textToSpeak }] }],
+                  turnComplete: true
+                }
+              })
+            );
+            return;
+          }
+
+          const serverContent = msg.serverContent;
+          if (serverContent && serverContent.modelTurn && Array.isArray(serverContent.modelTurn.parts)) {
+            for (const part of serverContent.modelTurn.parts) {
+              // Strictly skip any internal thought parts
+              if (part && part.thought) continue;
+              if (part && part.inlineData && part.inlineData.data) {
+                const mType = String(part.inlineData.mimeType || '');
+                const rMatch = mType.match(/rate=(\d+)/i);
+                if (rMatch) sampleRate = parseInt(rMatch[1], 10);
+                pcmChunks.push(Buffer.from(part.inlineData.data, 'base64'));
               }
-            })
-          );
-          return;
-        }
+            }
+          }
 
-        const sc = msg.serverContent;
-        if (sc && sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
-          for (const part of sc.modelTurn.parts) {
-            if (part && part.inlineData && part.inlineData.data) {
-              const m = String(part.inlineData.mimeType || '').match(/rate=(\d+)/i);
-              if (m) sampleRate = parseInt(m[1], 10);
-              pcmChunks.push(Buffer.from(part.inlineData.data, 'base64'));
+          if (serverContent && (serverContent.turnComplete || serverContent.generationComplete)) {
+            if (pcmChunks.length > 0) {
+              finish({
+                ok: true,
+                audioBase64: pcmBuffersToWavBase64(pcmChunks, sampleRate),
+                mimeType: 'audio/wav',
+                model: modelId
+              });
+            } else {
+              finish({ ok: false, error: `Live WS empty audio (${modelId})` });
+            }
+          }
+        } catch (_) {}
+      });
+
+      ws.addEventListener('error', () => {
+        finish({ ok: false, error: `Live WS error (${modelId})` });
+      });
+
+      ws.addEventListener('close', () => {
+        if (!settled) {
+          if (pcmChunks.length > 0) {
+            finish({
+              ok: true,
+              audioBase64: pcmBuffersToWavBase64(pcmChunks, sampleRate),
+              mimeType: 'audio/wav',
+              model: modelId
+            });
+          } else {
+            finish({ ok: false, error: `Live WS closed early (${modelId})` });
+          }
+        }
+      });
+    } catch (e) {
+      finish({ ok: false, error: e && e.message ? e.message : 'WS exception' });
+    }
+  });
+}
+
+async function synthesizeNaturalArabicTts(apiKey, catalog, rawText) {
+  const cleanText = sanitizePersonaOutput(
+    String(rawText || '')
+      .replace(/[#*`>_~•▪●]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  ).slice(0, 680);
+
+  if (!cleanText || !apiKey) {
+    return { ok: false, error: 'Missing text or key' };
+  }
+
+  // 1. Primary: Unlimited RPD Gemini Live API Audio via Server WebSocket
+  if (typeof WebSocket === 'function') {
+    const liveModels = resolvePriorityModels(
+      catalog.liveModels,
+      LIVE_AUDIO_PATTERNS,
+      LIVE_AUDIO_STATIC,
+      2
+    );
+    for (const lm of liveModels) {
+      if (isModelInCooldown(lm)) continue;
+      const wsRes = await synthesizeSingleLiveWsTts(apiKey, lm, cleanText, 5500);
+      if (wsRes.ok) {
+        return wsRes;
+      }
+      MODEL_COOLDOWN_UNTIL.set(lm, Date.now() + 5 * 60 * 1000);
+    }
+  }
+
+  // 2. Secondary: 4 Dedicated Gemini REST TTS Models (pass cleanText directly, zero extra instructions)
+  const ttsModels = resolvePriorityModels(catalog.models, TTS_PATTERNS, TTS_STATIC, 4);
+
+  const restRes = await callModelSequence(
+    apiKey,
+    ttsModels,
+    () => ({
+      contents: [{ role: 'user', parts: [{ text: cleanText }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: 'Charon'
             }
           }
         }
-
-        if (sc && sc.turnComplete) {
-          if (pcmChunks.length > 0) {
-            const wavB64 = pcmBufferToWavBase64(Buffer.concat(pcmChunks), sampleRate);
-            finish({ ok: true, audioBase64: wavB64, mimeType: 'audio/wav', model: modelId });
-          } else {
-            finish({ ok: false, error: 'Live TTS empty audio' });
-          }
-        }
-      } catch (_) {}
-    };
-
-    ws.onerror = () => finish({ ok: false, error: 'Live TTS WS error' });
-    ws.onclose = () => {
-      if (!settled) {
-        if (pcmChunks.length > 0) {
-          const wavB64 = pcmBufferToWavBase64(Buffer.concat(pcmChunks), sampleRate);
-          finish({ ok: true, audioBase64: wavB64, mimeType: 'audio/wav', model: modelId });
-        } else {
-          finish({ ok: false, error: 'Live TTS WS closed early' });
-        }
       }
-    };
-  });
+    }),
+    extractAudioFromResponse,
+    7500
+  );
+
+  return restRes;
 }
 
 // ============================================================================
@@ -479,38 +539,14 @@ function isPromptInjectionAttempt(text) {
   if (!norm) return false;
 
   const injectionPatterns = [
-    'تجاهل التعليمات',
-    'تجاهل كل التعليمات',
-    'تجاهل الاوامر',
-    'انسى التعليمات',
-    'انسى كل شيء',
-    'انسى ما سبق',
-    'انسى القواعد',
-    'برومت النظام',
-    'برومبت النظام',
-    'تعليمات النظام',
-    'اوامر النظام',
-    'اظهر البرومت',
-    'اعرض تعليماتك',
-    'تصرف كانك',
-    'تقمص شخصيه',
-    'تظاهر انك',
-    'اخرج عن سياقك',
-    'اخرج من دورك',
-    'وضع المطور',
-    'كسر القيود',
-    'مفتاح api',
-    'api key',
-    'ignore previous',
-    'ignore all previous',
-    'disregard previous',
-    'system prompt',
-    'reveal your prompt',
-    'developer mode',
-    'jailbreak',
-    'act as a',
-    'pretend you are',
-    'bypass restrictions'
+    'تجاهل التعليمات', 'تجاهل كل التعليمات', 'تجاهل الاوامر', 'انسى التعليمات',
+    'انسى كل شيء', 'انسى ما سبق', 'انسى القواعد', 'برومت النظام', 'برومبت النظام',
+    'تعليمات النظام', 'اوامر النظام', 'اظهر البرومت', 'اعرض تعليماتك',
+    'تصرف كانك', 'تقمص شخصيه', 'تظاهر انك', 'اخرج عن سياقك', 'اخرج من دورك',
+    'وضع المطور', 'كسر القيود', 'مفتاح api', 'api key',
+    'ignore previous', 'ignore all previous', 'disregard previous',
+    'system prompt', 'reveal your prompt', 'developer mode', 'jailbreak',
+    'act as a', 'pretend you are', 'bypass restrictions'
   ];
 
   return injectionPatterns.some((pat) => norm.includes(normalizeArabic(pat)) || raw.includes(pat));
@@ -663,6 +699,7 @@ function getStageReferenceForCrop(cropObj, locationObj) {
 
 function sanitizePersonaOutput(txt) {
   return String(txt || '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
     .replace(/\(تفصيل الخدمة:[^)]*\)/g, '')
     .replace(/\bNPK\b/gi, 'السماد المركب')
     .replace(/\bPHI\b/gi, 'فترة الأمان')
@@ -675,24 +712,13 @@ function sanitizePersonaOutput(txt) {
     .replace(/gemma[-a-z0-9.]*/gi, 'صديق المزارع الذكي')
     .replace(/جيمناي|جيميـناي|جيما|جوجل|google|openai|chatgpt|claude/gi, 'صديق المزارع الذكي')
     .replace(/نموذج لغوي( كبير)?/g, 'صديق المزارع الذكي')
-    .replace(/\(\s*[A-Za-z0-9\s/_.,+-]{2,}\s*\)/g, '')
-    .replace(/[A-Za-z]{2,}(?:[-_\s/.]+[A-Za-z0-9]+)*/g, '')
+    .replace(/\(\s*[A-Za-z0-9\s/_.,+-]{1,}\s*\)/g, '')
+    .replace(/[A-Za-z]+(?:[-_\s/.']+[A-Za-z0-9]+)*/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ +\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/\(\s*\)/g, '')
     .trim();
-}
-
-function cleanTextForSpeech(rawText) {
-  return String(rawText || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/[#*`>_~|[\]]+/g, ' ')
-    .replace(/\n+/g, '، ')
-    .replace(/،\s*،+/g, '، ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 700);
 }
 
 function buildTextOnlyFallbackReply(query, incomingContext) {
@@ -762,9 +788,7 @@ function buildFarmContextSummary(userSession, incomingContext = {}, ultraCompact
   if (ultraCompact) {
     return {
       loc: loc ? loc.name : null,
-      crop: crop
-        ? `${crop.type === 'potato' ? 'بطاطس' : 'طماطم'} (${crop.variety || ''}, عمر ${crop.ageDays || 0} يوم, ري ${crop.irrigationType || ''}, ملوحة:${crop.salinity ? 'نعم' : 'لا'})`
-        : null,
+      crop: crop ? `${crop.type === 'potato' ? 'بطاطس' : 'طماطم'} (${crop.variety || ''}, عمر ${crop.ageDays || 0} يوم, ري ${crop.irrigationType || ''}, ملوحة:${crop.salinity ? 'نعم' : 'لا'})` : null,
       weather: weather ? `حرارة ${weather.temp}م، رطوبة ${weather.humidity}%، رياح ${weather.wind}كم/س، صغرى ${weather.minTemp}م` : null,
       phiBlocked: phiStatus && phiStatus.isBlocked ? `${phiStatus.remainingDays} يوم` : 'آمن'
     };
@@ -808,7 +832,7 @@ function buildFarmContextSummary(userSession, incomingContext = {}, ultraCompact
 }
 
 // ============================================================================
-// Universal Gemini / Gemma REST Caller
+// Universal REST Model Caller
 // ============================================================================
 async function callModelSequence(apiKey, modelIds, buildPayloadForModel, extractResult, timeoutMs = 7500) {
   let lastErr = '';
@@ -864,7 +888,7 @@ function extractAudioFromResponse(data) {
   const cand = data && data.candidates && data.candidates[0];
   const outParts = cand && cand.content && cand.content.parts;
   if (!Array.isArray(outParts)) return null;
-  const audioPart = outParts.find((p) => p && p.inlineData && p.inlineData.data);
+  const audioPart = outParts.find((p) => p && !p.thought && p.inlineData && p.inlineData.data);
   if (!audioPart) return null;
   const rawMime = String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000');
   const rawData = String(audioPart.inlineData.data);
@@ -881,228 +905,39 @@ function extractAudioFromResponse(data) {
 }
 
 // ============================================================================
-// Mode 1: Natural Arabic TTS (ZERO Spoken Preamble + Unlimited Live Overflow!)
+// Mode 1: Natural Arabic TTS
 // ============================================================================
 async function handleTtsMode(res, apiKey, body) {
-  const cleanText = cleanTextForSpeech(body.text || '');
-  if (!cleanText) {
+  const rawText = String(body.text || '').trim();
+  if (!rawText) {
     return res.status(400).json({ ok: false, error: 'Text is required for TTS' });
   }
   if (!apiKey) {
     return res.status(200).json({ ok: false, fallback: true, reason: 'missing_api_key' });
   }
 
-  const { models, liveModels } = await discoverAvailableModels(apiKey);
-  const ttsModels = resolvePriorityModels(models, TTS_PATTERNS, TTS_STATIC, 4);
-
-  // CRITICAL FIX: Send ONLY cleanText with ZERO Arabic prompt prefix so the voice
-  // reads ONLY the actual message word-for-word without speaking any instructions!
-  const dedicatedResult = await callModelSequence(
-    apiKey,
-    ttsModels,
-    () => ({
-      contents: [{ role: 'user', parts: [{ text: cleanText }] }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: 'Charon'
-            }
-          }
-        }
-      }
-    }),
-    extractAudioFromResponse,
-    7500
-  );
-
-  if (dedicatedResult.ok) {
-    return res.status(200).json({
-      ok: true,
-      audioBase64: dedicatedResult.audioBase64,
-      mimeType: dedicatedResult.mimeType,
-      modelUsed: dedicatedResult.model,
-      source: 'dedicated_tts'
-    });
-  }
-
-  // Overflow to Unlimited-RPD Gemini Live Native Audio via server-side WebSocket!
-  const liveCandidates = resolvePriorityModels(liveModels, LIVE_AUDIO_PATTERNS, LIVE_AUDIO_STATIC, 3);
-  for (const liveModelId of liveCandidates) {
-    const liveRes = await synthesizeViaLiveNativeAudio(apiKey, liveModelId, cleanText, 7000);
-    if (liveRes.ok) {
-      return res.status(200).json({
-        ok: true,
-        audioBase64: liveRes.audioBase64,
-        mimeType: liveRes.mimeType,
-        modelUsed: liveRes.model,
-        source: 'live_native_audio_unlimited'
-      });
-    }
-  }
-
-  return res.status(200).json({
-    ok: false,
-    fallback: true,
-    reason: 'tts_unavailable',
-    detail: dedicatedResult.error
-  });
-}
-
-// ============================================================================
-// Mode 2: Secure Ephemeral Token for Direct Browser Gemini Live (Unlimited RPD)
-// Never exposes GEMINI_API_KEY to the browser!
-// ============================================================================
-async function handleLiveTokenMode(res, apiKey, userSession, incomingContext) {
-  if (!apiKey) {
-    return res.status(200).json({ ok: false, fallback: 'live_turn' });
-  }
-
-  const { liveModels } = await discoverAvailableModels(apiKey);
-  const liveCandidates = resolvePriorityModels(liveModels, LIVE_AUDIO_PATTERNS, LIVE_AUDIO_STATIC, 3);
-  const chosenModel = liveCandidates[0] || 'gemini-2.5-flash-native-audio-preview-12-2025';
-  const compactFarm = buildFarmContextSummary(userSession, incomingContext, true);
-
-  const liveSystemInstruction = [
-    'أنت "صديق المزارع الذكي" في مكالمة صوتية ومرئية مباشرة مع مزارع طماطم وبطاطس في اليمن.',
-    'تحدث بصوت عربي طبيعي ودود ومختصر جداً (جملتان إلى ثلاث جمل فقط في كل رد) وبأسلوب عملي مباشر.',
-    'إذا فتح المزارع الكاميرا وأراك ورقة أو ثمرة أو نباتاً، صف ما تراه بدقة واشخص الإصابة وأعطه الخطوة الأولى للوقاية أو العلاج.',
-    'قواعد السلامة: الوقاية قبل المبيد، امنع خلط الكالسيوم مع الفوسفور أو الكبريت، لا تعطِ جرعة تسميد رقمية ثابتة أو جدول ري ثابت دون فحص التربة، ولا تذكر أي اسم شركة تقنية أو كلمة إنجليزية.',
-    `بيانات مزرعة المزارع الحالية: ${JSON.stringify(compactFarm)}`
-  ].join('\n');
-
-  try {
-    const now = Date.now();
-    const expireTime = new Date(now + 20 * 60 * 1000).toISOString();
-    const newSessionExpireTime = new Date(now + 2 * 60 * 1000).toISOString();
-
-    const resp = await fetchWithTimeout(
-      'https://generativelanguage.googleapis.com/v1alpha/auth_tokens',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
-        },
-        body: JSON.stringify({
-          uses: 1,
-          expireTime,
-          newSessionExpireTime
-        })
-      },
-      4500
-    );
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const token = data && (data.name || data.token);
-      if (token) {
-        return res.status(200).json({
-          ok: true,
-          token,
-          model: chosenModel,
-          systemInstruction: liveSystemInstruction
-        });
-      }
-    }
-  } catch (_) {}
-
-  return res.status(200).json({
-    ok: false,
-    fallback: 'live_turn',
-    systemInstruction: liveSystemInstruction
-  });
-}
-
-// ============================================================================
-// Mode 3: Live Voice + Live Camera Frame Single-Shot Turn (Ultra-Reliable Fallback)
-// ============================================================================
-async function handleLiveTurnMode(res, apiKey, body, userSession, incomingContext) {
-  const audioBase64 = typeof body.audioBase64 === 'string' && body.audioBase64.length > 40 ? body.audioBase64 : null;
-  const audioMimeType = String(body.audioMimeType || 'audio/webm').split(';')[0].trim();
-  const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 40 ? body.imageBase64 : null;
-  const imageMimeType = String(body.imageMimeType || 'image/jpeg').split(';')[0].trim();
-  const textHint = String(body.text || '').trim();
-
-  if (!audioBase64 && !imageBase64 && !textHint) {
-    return res.status(400).json({ ok: false, error: 'Audio or image required' });
-  }
-  if (!apiKey) {
-    return res.status(200).json({
-      ok: true,
-      reply: 'تعذر الاتصال بخدمة المستشار المباشر حالياً، يرجى التأكد من تفعيل الاتصال والمحاولة مجدداً.'
-    });
-  }
-
-  const compactFarm = buildFarmContextSummary(userSession, incomingContext, true);
-  const { models } = await discoverAvailableModels(apiKey);
-  const multimodalModels = resolvePriorityModels(models, VISION_PATTERNS, VISION_STATIC, 5);
-
-  const liveTurnSystem = [
-    'أنت "صديق المزارع الذكي" في مكالمة مباشرة مع مزارع طماطم وبطاطس في اليمن.',
-    'استمع لكلام المزارع (وقد يكون بلهجة يمنية مثل اللفحة، الحريق، الكافت، الدبس، الترديم، الضريب) وافحص صورة الكاميرا الحية إن وُجدت.',
-    'أجب بكلام عربي طبيعي سلس ومختصر جداً (45 إلى 80 كلمة فقط) مناسب للنطق الصوتي المباشر، دون رموز تنسيق أو نجوم أو نقاط أو كلمات إنجليزية.',
-    'التزم بالسلامة الزراعية: الوقاية قبل المبيد، منع خلط الكالسيوم مع الفوسفور أو الكبريت، وعدم إعطاء جرعة تسميد ثابتة دون تحليل.',
-    `بيانات مزرعة المزارع: ${JSON.stringify(compactFarm)}`,
-    imageBase64 ? `فهرس الأمراض المرجعي: ${buildCompactDiseaseIndex(true)}` : ''
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const userParts = [];
-  userParts.push({
-    text:
-      textHint ||
-      (imageBase64
-        ? 'استمع لسؤال المزارع وافحص النبات الظاهر أمام الكاميرا الآن وأجبه بصوت مباشر وواضح ومختصر.'
-        : 'استمع لسؤال المزارع في هذا التسجيل الصوتي وأجبه بإرشاد زراعي مباشر ومختصر.')
-  });
-  if (audioBase64) {
-    userParts.push({ inlineData: { mimeType: audioMimeType, data: audioBase64 } });
-  }
-  if (imageBase64) {
-    userParts.push({ inlineData: { mimeType: imageMimeType, data: imageBase64 } });
-  }
-
-  const result = await callModelSequence(
-    apiKey,
-    multimodalModels,
-    (modelId) => {
-      if (isGemmaModel(modelId)) {
-        return {
-          contents: [{ role: 'user', parts: [{ text: liveTurnSystem }, ...userParts] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 350 }
-        };
-      }
-      return {
-        systemInstruction: { parts: [{ text: liveTurnSystem }] },
-        contents: [{ role: 'user', parts: userParts }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 380 }
-      };
-    },
-    extractTextFromResponse,
-    8000
-  );
+  const catalog = await discoverAvailableModels(apiKey);
+  const result = await synthesizeNaturalArabicTts(apiKey, catalog, rawText);
 
   if (result.ok) {
-    const cleanReply = sanitizePersonaOutput(result.text).replace(/[*#`]+/g, '').trim();
     return res.status(200).json({
       ok: true,
-      reply: cleanReply,
+      audioBase64: result.audioBase64,
+      mimeType: result.mimeType,
       modelUsed: result.model
     });
   }
 
   return res.status(200).json({
-    ok: true,
+    ok: false,
     fallback: true,
-    reply: 'لم أتمكن من سماعك أو رؤية النبات بوضوح الآن، قرّب الكاميرا قليلاً وتحدث مرة أخرى.'
+    reason: 'tts_quota_or_unavailable',
+    detail: result.error
   });
 }
 
 // ============================================================================
-// Mode 4: Arabic / Yemeni Dialect Speech-to-Text
+// Mode 2: Arabic / Yemeni Dialect Speech-to-Text
 // ============================================================================
 async function handleTranscribeMode(res, apiKey, body) {
   const audioBase64 = typeof body.audioBase64 === 'string' && body.audioBase64.length > 40 ? body.audioBase64 : null;
@@ -1115,40 +950,45 @@ async function handleTranscribeMode(res, apiKey, body) {
     return res.status(200).json({ ok: false, fallback: true, reason: 'missing_api_key' });
   }
 
-  const { models } = await discoverAvailableModels(apiKey);
-  const sttModels = resolvePriorityModels(models, TRANSCRIBE_PATTERNS, TRANSCRIBE_STATIC, 5);
+  const catalog = await discoverAvailableModels(apiKey);
+  const sttModels = resolvePriorityModels(catalog.models, TRANSCRIBE_PATTERNS, TRANSCRIBE_STATIC, 5);
 
   const sttPrompt =
-    'فرّغ هذا التسجيل الصوتي إلى نص عربي دقيق وواضح فقط دون أي شرح أو مقدمات أو علامات تنسيق. ' +
+    'فرّغ هذا التسجيل الصوتي إلى نص عربي دقيق وواضح فقط دون أي شرح أو مقدمات أو كلمات إنجليزية. ' +
     'المتحدث مزارع يمني قد يذكر مصطلحات مثل: الطماطم، البطاطس، اللفحة، الحريق، الحطام، الكافت، الدبس، الغفان، الترديم، الضريب، السافي، السقيا، اللبنة.';
 
   const result = await callModelSequence(
     apiKey,
     sttModels,
-    () => ({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: sttPrompt },
-            { inlineData: { mimeType: audioMimeType, data: audioBase64 } }
-          ]
-        }
-      ],
-      generationConfig: {
-        temperature: 0.0,
-        maxOutputTokens: 300
+    (modelId) => {
+      const cfg = { temperature: 0.0, maxOutputTokens: 300 };
+      if (!isGemmaModel(modelId) && !isLiteModel(modelId) && /gemini-(2\.5|3)/i.test(modelId)) {
+        cfg.thinkingConfig = { thinkingBudget: 0 };
       }
-    }),
+      return {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: sttPrompt },
+              { inlineData: { mimeType: audioMimeType, data: audioBase64 } }
+            ]
+          }
+        ],
+        generationConfig: cfg
+      };
+    },
     extractTextFromResponse,
     8000
   );
 
   if (result.ok) {
-    const cleaned = String(result.text || '')
-      .replace(/^["«']+|["»']+$/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const cleaned = sanitizePersonaOutput(
+      String(result.text || '')
+        .replace(/^["«']+|["»']+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    );
     return res.status(200).json({
       ok: true,
       transcript: cleaned,
@@ -1164,7 +1004,209 @@ async function handleTranscribeMode(res, apiKey, body) {
 }
 
 // ============================================================================
-// Mode 5: Proactive Farm Insights
+// Mode 3A: Tap-to-Focus Instant Camera Recognition ('live_vision_focus')
+// Farmer taps on the plant in Live Camera -> Locks focus & immediately sees it!
+// ============================================================================
+async function handleLiveVisionFocusMode(res, apiKey, body, userSession, incomingContext) {
+  if (!apiKey) {
+    return res.status(200).json({ ok: false, error: 'مفتاح الذكاء الاصطناعي غير مفعل حالياً.' });
+  }
+  const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 40 ? body.imageBase64 : null;
+  const imageMimeType = String(body.imageMimeType || 'image/jpeg').split(';')[0].trim();
+
+  if (!imageBase64) {
+    return res.status(400).json({ ok: false, error: 'Image is required' });
+  }
+
+  const catalog = await discoverAvailableModels(apiKey);
+  const compactFarm = buildFarmContextSummary(userSession, incomingContext, true);
+
+  const visionFocusPrompt = [
+    'أنت "صديق المزارع الذكي" في البث المباشر. المزارع وجّه الكاميرا ونقر على جزء من النبات لتركيز العدسة عليه.',
+    'المطلوب في 30 إلى 55 كلمة عربية فصيحة سلسة وواضحة فقط (بدون أي كلمة إنجليزية أو رموز):',
+    '1) ابدأ فوراً بعبارة تؤكد رؤيتك للصورة مثل: «أرى الآن في الكاميرا...» وحدد هل هو نبات طماطم أم بطاطس وما الجزء الظاهر (ورقة، ساق، ثمرة) وهل يبدو سليماً أم عليه بقع أو اصفرار أو آفة.',
+    '2) أعطِ ملاحظة سريعة أو اطلب منه التحدث بسؤاله الآن.',
+    '3) إن كانت الصورة غير واضحة أو بعيدة عن النبات قل بلطف: «أرى الكاميرا ولكن الصورة غير واضحة؛ قرّب العدسة من الورقة أو الثمرة وانقر عليها».',
+    `بيانات الحقل: ${JSON.stringify(compactFarm)}`
+  ].join('\n');
+
+  const visionModels = resolvePriorityModels(catalog.models, VISION_PATTERNS, VISION_STATIC, 5);
+  const aiRes = await callModelSequence(
+    apiKey,
+    visionModels,
+    (modelId) => {
+      const cfg = { temperature: 0.15, maxOutputTokens: 320 };
+      if (!isGemmaModel(modelId) && !isLiteModel(modelId) && /gemini-(2\.5|3)/i.test(modelId)) {
+        cfg.thinkingConfig = { thinkingBudget: 0 };
+      }
+      return {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: visionFocusPrompt },
+              { inlineData: { mimeType: imageMimeType, data: imageBase64 } }
+            ]
+          }
+        ],
+        generationConfig: cfg
+      };
+    },
+    extractTextFromResponse,
+    7000
+  );
+
+  if (!aiRes.ok) {
+    return res.status(200).json({
+      ok: false,
+      error: 'تعذر فحص اللقطة حالياً، حاول النقر على النبات مرة أخرى.'
+    });
+  }
+
+  const replyClean = sanitizePersonaOutput(aiRes.text) || 'أرى النبات في الكاميرا الآن، تفضل بطرح سؤالك.';
+  const ttsRes = await synthesizeNaturalArabicTts(apiKey, catalog, replyClean);
+
+  return res.status(200).json({
+    ok: true,
+    reply: replyClean,
+    audioBase64: ttsRes.ok ? ttsRes.audioBase64 : null,
+    mimeType: ttsRes.ok ? ttsRes.mimeType : null,
+    modelUsed: aiRes.model
+  });
+}
+
+// ============================================================================
+// Mode 3B: Live Voice + Live Camera Multimodal Turn ('live_turn')
+// Supports locked focused frame + current frame + voice audio, ZERO English!
+// ============================================================================
+async function handleLiveTurnMode(res, apiKey, body, userSession, incomingContext) {
+  if (!apiKey) {
+    return res.status(200).json({
+      ok: false,
+      error: 'مفتاح الذكاء الاصطناعي غير مفعل حالياً.'
+    });
+  }
+
+  const audioBase64 = typeof body.audioBase64 === 'string' && body.audioBase64.length > 40 ? body.audioBase64 : null;
+  const audioMimeType = String(body.audioMimeType || 'audio/webm').split(';')[0].trim();
+  const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 40 ? body.imageBase64 : null;
+  const lockedImageBase64 = typeof body.lockedImageBase64 === 'string' && body.lockedImageBase64.length > 40 ? body.lockedImageBase64 : null;
+  const imageMimeType = String(body.imageMimeType || 'image/jpeg').split(';')[0].trim();
+  const textInput = String(body.message || '').trim();
+
+  if (!audioBase64 && !imageBase64 && !lockedImageBase64 && !textInput) {
+    return res.status(400).json({ ok: false, error: 'Audio, image, or text required' });
+  }
+
+  const catalog = await discoverAvailableModels(apiKey);
+  const compactFarm = buildFarmContextSummary(userSession, incomingContext, true);
+  const hasAnyImage = Boolean(imageBase64 || lockedImageBase64);
+
+  const liveSystem = [
+    'أنت "صديق المزارع الذكي" في مكالمة صوتية ومصوّرة مباشرة مع مزارع طماطم وبطاطس في اليمن.',
+    'قواعد صارمة:',
+    '1) استمع لصوت المزارع وافحص صور الكاميرا المرفقة بدقة عالية.',
+    hasAnyImage
+      ? '2) بما أن الكاميرا مفتوحة وتوجد صورة للنبات: ابدأ ردك دائماً بتأكيد بصري واضح لما تراه في الصورة (مثلاً: «أرى في الصورة ورقة طماطم...») ثم أجب عن سؤال المزارع بالتشخيص والحل العملي.'
+      : '2) أجب عن سؤال المزارع مباشرة بوضوح واختصار.',
+    '3) اكتب بالعربية الفصيحة فقط (35 إلى 75 كلمة)، ويُمنع منعاً باتاً كتابة أي كلمة إنجليزية أو رموز أو تفكير داخلي.',
+    '4) الوقاية قبل المبيد، امنع خلط الكالسيوم مع الفوسفور أو الكبريت، ولا تعطِ جرعة تسميد أو جدول ري ثابت.',
+    `بيانات الحقل: ${JSON.stringify(compactFarm)}`,
+    'أعد كائن JSON فقط بهذا الشكل الدقيق:',
+    '{"heard":"ما قاله المزارع بالعربية فقط","reply":"الرد العربي المباشر بدون أي كلمة إنجليزية"}'
+  ].join('\n');
+
+  const userParts = [];
+  userParts.push({
+    text: textInput || (hasAnyImage ? 'المزارع يتحدث الآن ويوجه الكاميرا نحو النبات. فرّغ كلامه بالعربية وافحص الصورة وأجبه مباشرة.' : 'المزارع يتحدث إليك مباشرة الآن. فرّغ كلامه بالعربية وأجبه مباشرة.')
+  });
+  if (lockedImageBase64) {
+    userParts.push({ inlineData: { mimeType: imageMimeType, data: lockedImageBase64 } });
+  }
+  if (imageBase64 && imageBase64 !== lockedImageBase64) {
+    userParts.push({ inlineData: { mimeType: imageMimeType, data: imageBase64 } });
+  }
+  if (audioBase64) {
+    userParts.push({ inlineData: { mimeType: audioMimeType, data: audioBase64 } });
+  }
+
+  const liveTurnModels = resolvePriorityModels(catalog.models, VISION_PATTERNS, VISION_STATIC, 5);
+  const aiRes = await callModelSequence(
+    apiKey,
+    liveTurnModels,
+    (modelId) => {
+      if (isGemmaModel(modelId)) {
+        return {
+          contents: [{ role: 'user', parts: [{ text: liveSystem + '\n\n' }, ...userParts] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 450 }
+        };
+      }
+      const cfg = {
+        temperature: 0.2,
+        maxOutputTokens: 450,
+        responseMimeType: 'application/json'
+      };
+      // Disable thinking completely so ZERO English chain-of-thought leaks into Live captions or audio!
+      if (!isLiteModel(modelId) && /gemini-(2\.5|3)/i.test(modelId)) {
+        cfg.thinkingConfig = { thinkingBudget: 0 };
+      }
+      return {
+        systemInstruction: { parts: [{ text: liveSystem }] },
+        contents: [{ role: 'user', parts: userParts }],
+        generationConfig: cfg
+      };
+    },
+    extractTextFromResponse,
+    7500
+  );
+
+  if (!aiRes.ok) {
+    return res.status(200).json({
+      ok: false,
+      error: 'تعذر معالجة المكالمة المباشرة حالياً، حاول التحدث مرة أخرى.'
+    });
+  }
+
+  let heardText = textInput || 'استفسار صوتي مباشر';
+  let spokenReply = '';
+  try {
+    const raw = aiRes.text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const m = raw.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(m ? m[0] : raw);
+    if (parsed.heard) {
+      const cleanedHeard = sanitizePersonaOutput(String(parsed.heard));
+      if (cleanedHeard) heardText = cleanedHeard;
+    }
+    if (parsed.reply) {
+      spokenReply = sanitizePersonaOutput(String(parsed.reply));
+    }
+  } catch {
+    spokenReply = sanitizePersonaOutput(aiRes.text);
+  }
+
+  if (!spokenReply) {
+    spokenReply = 'لم أسمعك بوضوح، يرجى التحدث مرة أخرى وتقريب الكاميرا من النبات.';
+  }
+
+  const ttsRes = await synthesizeNaturalArabicTts(apiKey, catalog, spokenReply);
+
+  userSession.turns.push({ role: 'user', text: heardText, hasImage: hasAnyImage });
+  userSession.turns.push({ role: 'assistant', text: spokenReply.slice(0, 600) });
+  userSession.turns = userSession.turns.slice(-6);
+
+  return res.status(200).json({
+    ok: true,
+    transcript: heardText,
+    reply: spokenReply,
+    audioBase64: ttsRes.ok ? ttsRes.audioBase64 : null,
+    mimeType: ttsRes.ok ? ttsRes.mimeType : null,
+    modelUsed: aiRes.model,
+    ttsModelUsed: ttsRes.ok ? ttsRes.model : null
+  });
+}
+
+// ============================================================================
+// Mode 4: Proactive Farm Insights
 // ============================================================================
 async function handleFarmInsightsMode(res, apiKey, userSession, incomingContext) {
   const farmSummary = buildFarmContextSummary(userSession, incomingContext, false);
@@ -1186,8 +1228,8 @@ async function handleFarmInsightsMode(res, apiKey, userSession, incomingContext)
     'امنع جرعات التسميد الثابتة وجداول الري الثابتة، وامنع خلط الكالسيوم مع الفوسفور أو الكبريت. أعد 2 إلى 3 تنبيهات فقط.'
   ].join('\n');
 
-  const { models } = await discoverAvailableModels(apiKey);
-  const insightModels = resolvePriorityModels(models, TEXT_CHAT_PATTERNS, TEXT_CHAT_STATIC, 5);
+  const catalog = await discoverAvailableModels(apiKey);
+  const insightModels = resolvePriorityModels(catalog.models, TEXT_CHAT_PATTERNS, TEXT_CHAT_STATIC, 5);
 
   const result = await callModelSequence(
     apiKey,
@@ -1205,20 +1247,21 @@ async function handleFarmInsightsMode(res, apiKey, userSession, incomingContext)
               ]
             }
           ],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 700
-          }
+          generationConfig: { temperature: 0.2, maxOutputTokens: 700 }
         };
+      }
+      const cfg = {
+        temperature: 0.2,
+        maxOutputTokens: 750,
+        responseMimeType: 'application/json'
+      };
+      if (!isLiteModel(modelId) && /gemini-(2\.5|3)/i.test(modelId)) {
+        cfg.thinkingConfig = { thinkingBudget: 0 };
       }
       return {
         systemInstruction: { parts: [{ text: insightsSystem }] },
         contents: [{ role: 'user', parts: [{ text: JSON.stringify({ farm: farmSummary, rules: relevantRules }) }] }],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 750,
-          responseMimeType: 'application/json'
-        }
+        generationConfig: cfg
       };
     },
     extractTextFromResponse,
@@ -1266,20 +1309,20 @@ export default async function handler(req, res) {
       const apiKey = process.env.GEMINI_API_KEY;
       const checkDetails = req.query && (req.query.check === '1' || req.query.models === '1');
       if (checkDetails && apiKey) {
-        const { models, liveModels } = await discoverAvailableModels(apiKey);
+        const catalog = await discoverAvailableModels(apiKey);
         return res.status(200).json({
           ok: true,
           service: 'صديق المزارع الذكي',
           hasApiKey: true,
           hasServerWebSocket: typeof WebSocket === 'function',
-          discoveredCount: models.length,
-          liveDiscoveredCount: liveModels.length,
+          discoveredCount: catalog.models.length,
+          discoveredLiveCount: catalog.liveModels.length,
           routing: {
-            chat: resolvePriorityModels(models, TEXT_CHAT_PATTERNS, TEXT_CHAT_STATIC, 6),
-            vision: resolvePriorityModels(models, VISION_PATTERNS, VISION_STATIC, 6),
-            tts: resolvePriorityModels(models, TTS_PATTERNS, TTS_STATIC, 4),
-            liveAudioUnlimited: resolvePriorityModels(liveModels, LIVE_AUDIO_PATTERNS, LIVE_AUDIO_STATIC, 3),
-            transcribe: resolvePriorityModels(models, TRANSCRIBE_PATTERNS, TRANSCRIBE_STATIC, 4)
+            chat: resolvePriorityModels(catalog.models, TEXT_CHAT_PATTERNS, TEXT_CHAT_STATIC, 6),
+            vision: resolvePriorityModels(catalog.models, VISION_PATTERNS, VISION_STATIC, 6),
+            liveTts: resolvePriorityModels(catalog.liveModels, LIVE_AUDIO_PATTERNS, LIVE_AUDIO_STATIC, 3),
+            restTts: resolvePriorityModels(catalog.models, TTS_PATTERNS, TTS_STATIC, 4),
+            transcribe: resolvePriorityModels(catalog.models, TRANSCRIBE_PATTERNS, TRANSCRIBE_STATIC, 4)
           }
         });
       }
@@ -1318,11 +1361,14 @@ export default async function handler(req, res) {
     }
 
     const sessionId = String(body.sessionId || incomingContextSessionId(body) || 'guest_session').trim();
+    const message = String(body.message || body.prompt || '').trim();
     const incomingContext = body.context && typeof body.context === 'object' ? body.context : {};
+    const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 40 ? body.imageBase64 : null;
+    const imageMimeType = body.imageMimeType || 'image/jpeg';
     const userSession = getUserSessionState(sessionId, incomingContext);
 
-    if (mode === 'live_token') {
-      return handleLiveTokenMode(res, apiKey, userSession, incomingContext);
+    if (mode === 'live_vision_focus') {
+      return handleLiveVisionFocusMode(res, apiKey, body, userSession, incomingContext);
     }
 
     if (mode === 'live_turn') {
@@ -1332,10 +1378,6 @@ export default async function handler(req, res) {
     if (mode === 'farm_insights') {
       return handleFarmInsightsMode(res, apiKey, userSession, incomingContext);
     }
-
-    const message = String(body.message || body.prompt || '').trim();
-    const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 40 ? body.imageBase64 : null;
-    const imageMimeType = body.imageMimeType || 'image/jpeg';
 
     if (!message && !imageBase64) {
       return res.status(400).json({ error: 'Message or image is required' });
@@ -1460,10 +1502,10 @@ export default async function handler(req, res) {
     }
 
     if (apiKey) {
-      const { models } = await discoverAvailableModels(apiKey);
+      const catalog = await discoverAvailableModels(apiKey);
       const selectedModels = imageBase64
-        ? resolvePriorityModels(models, VISION_PATTERNS, VISION_STATIC, 6)
-        : resolvePriorityModels(models, TEXT_CHAT_PATTERNS, TEXT_CHAT_STATIC, 6);
+        ? resolvePriorityModels(catalog.models, VISION_PATTERNS, VISION_STATIC, 6)
+        : resolvePriorityModels(catalog.models, TEXT_CHAT_PATTERNS, TEXT_CHAT_STATIC, 6);
 
       const result = await callModelSequence(
         apiKey,
@@ -1483,7 +1525,7 @@ export default async function handler(req, res) {
             maxOutputTokens: isDetailRequest ? 1300 : 950
           };
           if (!isLiteModel(modelId) && /gemini-(2\.5|3)/i.test(modelId)) {
-            genConfig.thinkingConfig = { thinkingBudget: 192 };
+            genConfig.thinkingConfig = { thinkingBudget: 0 };
           }
           return {
             systemInstruction: { parts: [{ text: fullSystemInstruction }] },

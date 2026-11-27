@@ -19,7 +19,9 @@
     CHAT: 'yemen_agri_chat_v5',
     FONT_PX: 'yemen_agri_font_px_v1',
     SESSION_ID: 'yemen_agri_session_id_v1',
-    AI_INSIGHTS: 'yemen_agri_ai_insights_v1'
+    AI_INSIGHTS: 'yemen_agri_ai_insights_v1',
+    THREADS: 'yemen_agri_threads_v1',
+    ACTIVE_THREAD_ID: 'yemen_agri_active_thread_v1'
   };
 
   const YEMEN_GOVERNORATES = [
@@ -199,7 +201,10 @@
     weather: loadJSON(STORAGE_KEYS.WEATHER, null),
     crop: loadJSON(STORAGE_KEYS.CROP, null),
     logs: loadJSON(STORAGE_KEYS.LOGS, []),
+    threads: [],
+    activeThreadId: null,
     chatHistory: [],
+    lastMainTab: 'farm',
     aiInsights: loadJSON(STORAGE_KEYS.AI_INSIGHTS, null),
     aiInsightsLoading: false,
     pendingImageBase64: null,
@@ -214,9 +219,7 @@
     activeSpeakingBtn: null,
     activeDateTarget: null,
     calViewYear: new Date().getFullYear(),
-    calViewMonth: new Date().getMonth(),
-    alertFilter: 'all',
-    lastMainTab: 'farm'
+    calViewMonth: new Date().getMonth()
   };
 
   // --------------------------------------------------------------------------
@@ -469,11 +472,79 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Natural Arabic Voice TTS via Gemini TTS API (Cached + Browser Fallback)
+  // 8. Offline Guard + Persistent IndexedDB Audio Cache + Natural Arabic TTS
   // --------------------------------------------------------------------------
+  const OFFLINE_AI_MSG = 'يرجى تشغيل الإنترنت لكي تستخدم هذه الميزة';
   const ttsAudioCache = new Map();
   let activeTtsAudio = null;
   let activeTtsFetchController = null;
+
+  function isAppOnline() {
+    return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  }
+
+  function requireOnlineForAi() {
+    if (!isAppOnline()) {
+      showToast(OFFLINE_AI_MSG, 'warn', 3800);
+      return false;
+    }
+    return true;
+  }
+
+  function updateOfflineBannerUI() {
+    const banner = document.getElementById('offlineBanner');
+    if (!banner) return;
+    banner.classList.toggle('hidden', isAppOnline());
+  }
+
+  // Persistent IndexedDB cache for TTS audio (0 API calls on replay & works offline!)
+  function openTtsDb() {
+    return new Promise((resolve) => {
+      if (!('indexedDB' in window)) return resolve(null);
+      try {
+        const req = indexedDB.open('sadiq_tts_cache_db', 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('clips')) {
+            db.createObjectStore('clips', { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbGetTtsClip(cacheKey) {
+    const db = await openTtsDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('clips', 'readonly');
+        const req = tx.objectStore('clips').get(cacheKey);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbSaveTtsClip(cacheKey, audioBase64, mimeType) {
+    const db = await openTtsDb();
+    if (!db) return;
+    try {
+      const tx = db.transaction('clips', 'readwrite');
+      tx.objectStore('clips').put({
+        key: cacheKey,
+        audioBase64,
+        mimeType: mimeType || 'audio/wav',
+        savedAt: Date.now()
+      });
+    } catch (_) {}
+  }
 
   function resetAudioButtonUI(btnEl) {
     if (!btnEl) return;
@@ -556,15 +627,13 @@
     if (wasSameButton) return;
 
     const cleanSpeechText = String(rawText)
-      .replace(/[#*`>_~-]+/g, ' ')
+      .replace(/[#*`>_~•▪●-]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (!cleanSpeechText) return;
 
-    const cacheKey = cleanSpeechText.slice(0, 720);
-
-    // Pre-create Audio element inside user gesture so mobile browsers allow playback
+    const cacheKey = cleanSpeechText.slice(0, 680);
     const audioEl = new Audio();
     audioEl.preload = 'auto';
 
@@ -589,7 +658,6 @@
       try {
         await audioEl.play();
       } catch (_) {
-        // Autoplay restriction after async fetch: keep cached so second tap plays instantly
         if (state.activeSpeakingBtn === buttonEl) {
           buttonEl.classList.remove('speaking', 'loading-audio');
           buttonEl.innerHTML = `${getSvgIcon('speaker')}<span>تشغيل الصوت</span>`;
@@ -599,27 +667,24 @@
       }
     };
 
-    // 1. Instant playback from in-memory or persistent browser Cache API (0 API calls!)
+    // 1. Check in-memory cache (works offline & 0 API calls)
     if (ttsAudioCache.has(cacheKey)) {
       await playBlobUrl(ttsAudioCache.get(cacheKey));
       return;
     }
-    const persistKey = `https://sadiq-tts.local/${encodeURIComponent(cacheKey.slice(0, 160))}`;
-    if ('caches' in window) {
-      try {
-        const cache = await caches.open('sadiq-tts-v1');
-        const cachedResp = await cache.match(persistKey);
-        if (cachedResp) {
-          const cachedBlob = await cachedResp.blob();
-          const blobUrl = URL.createObjectURL(cachedBlob);
-          ttsAudioCache.set(cacheKey, blobUrl);
-          await playBlobUrl(blobUrl);
-          return;
-        }
-      } catch (_) {}
+
+    // 2. Check persistent IndexedDB cache (survives reload & works offline!)
+    const persisted = await idbGetTtsClip(cacheKey);
+    if (persisted && persisted.audioBase64) {
+      const blobUrl = base64ToBlobUrl(persisted.audioBase64, persisted.mimeType || 'audio/wav');
+      ttsAudioCache.set(cacheKey, blobUrl);
+      await playBlobUrl(blobUrl);
+      return;
     }
 
-    // 2. Request natural Arabic TTS from Google Gemini TTS API
+    // 3. Requires internet to synthesize new natural Arabic voice via API
+    if (!requireOnlineForAi()) return;
+
     state.activeSpeakingBtn = buttonEl;
     buttonEl.classList.add('loading-audio');
     buttonEl.innerHTML = `${getSvgIcon('sparkle')}<span>جاري تجهيز الصوت...</span>`;
@@ -643,28 +708,30 @@
       if (resp.ok) {
         const data = await resp.json();
         if (data && data.ok && data.audioBase64) {
-          const blobUrl = base64ToBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+          const mime = data.mimeType || 'audio/wav';
+          const blobUrl = base64ToBlobUrl(data.audioBase64, mime);
           ttsAudioCache.set(cacheKey, blobUrl);
-          if ('caches' in window) {
-            fetch(blobUrl)
-              .then((r) => caches.open('sadiq-tts-v1').then((c) => c.put(persistKey, r)))
-              .catch(() => {});
-          }
+          idbSaveTtsClip(cacheKey, data.audioBase64, mime);
           activeTtsFetchController = null;
           await playBlobUrl(blobUrl);
           return;
         }
       }
 
-      // Fallback to device TTS only if all 4 Gemini TTS models reached daily quota
       activeTtsFetchController = null;
-      showToast('تم استهلاك حصة النطق الذكي لهذا اليوم؛ جاري التشغيل بالصوت الاحتياطي.', 'warn', 3200);
+      showToast('تم الوصول للحد المؤقت للنطق الذكي؛ جاري التشغيل بالصوت الاحتياطي.', 'warn', 3200);
       playBrowserSpeechFallback(cleanSpeechText, buttonEl);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       if (state.activeSpeakingBtn === buttonEl) {
         activeTtsFetchController = null;
-        playBrowserSpeechFallback(cleanSpeechText, buttonEl);
+        if (!isAppOnline()) {
+          resetAudioButtonUI(buttonEl);
+          state.activeSpeakingBtn = null;
+          showToast(OFFLINE_AI_MSG, 'warn', 3600);
+        } else {
+          playBrowserSpeechFallback(cleanSpeechText, buttonEl);
+        }
       }
     }
   }
@@ -916,31 +983,27 @@
     const tabs = document.querySelectorAll('.nav-tab');
     const views = document.querySelectorAll('.view-screen');
     const pill = document.getElementById('navActivePill');
-    const notifBtn = document.getElementById('openAlertsViewBtn');
 
-    const isAlertsView = tabName === 'alerts';
-    if (!isAlertsView) {
+    if (tabName !== 'alerts') {
       state.lastMainTab = tabName;
     }
 
-    let activeIndex = -1;
+    let activeIndex = 0;
+    let foundNavTab = false;
     tabs.forEach((btn, idx) => {
-      const isMatch = !isAlertsView && btn.dataset.tab === tabName;
+      const isMatch = btn.dataset.tab === tabName;
       btn.classList.toggle('active', isMatch);
-      if (isMatch) activeIndex = idx;
+      if (isMatch) {
+        activeIndex = idx;
+        foundNavTab = true;
+      }
     });
 
     if (pill) {
-      if (activeIndex >= 0) {
-        pill.style.opacity = '1';
+      pill.style.opacity = foundNavTab ? '1' : '0';
+      if (foundNavTab) {
         pill.style.transform = `translateX(${-activeIndex * 100}%)`;
-      } else {
-        pill.style.opacity = '0';
       }
-    }
-
-    if (notifBtn) {
-      notifBtn.classList.toggle('active-alerts-view', isAlertsView);
     }
 
     views.forEach((view) => {
@@ -955,7 +1018,8 @@
     } else if (tabName === 'log') {
       renderLogScreen();
     } else if (tabName === 'alerts') {
-      renderAlertsCenter();
+      renderCropAndAlerts();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
 
@@ -1440,7 +1504,23 @@
     if (!state.crop) {
       emptyCard.classList.remove('hidden');
       dashboard.classList.add('hidden');
-      renderAlertsCenter();
+      const topBadge = document.getElementById('topAlertsBadge');
+      const topBellBtn = document.getElementById('openAlertsViewBtn');
+      const alertsBadge = document.getElementById('alertsCountBadge');
+      const alertsList = document.getElementById('proactiveAlertsList');
+      if (topBadge) topBadge.classList.add('hidden');
+      if (topBellBtn) topBellBtn.classList.remove('has-alerts');
+      if (alertsBadge) alertsBadge.textContent = '0';
+      if (alertsList) {
+        alertsList.innerHTML = `
+          <div class="alert-item">
+            <div class="alert-item-body">
+              <strong class="alert-item-title">لا توجد تنبيهات حالياً</strong>
+              <p class="alert-item-desc">أضف محصول الطماطم أو البطاطس من شاشة «مزرعتي والطقس» ليبدأ النظام برصد الطقس وإصدار التنبيهات الاستباقية تلقائياً.</p>
+            </div>
+          </div>
+        `;
+      }
       return;
     }
 
@@ -1489,12 +1569,6 @@
     const adviceList = document.getElementById('cropStageAdviceList');
     adviceList.innerHTML = stage.advice.map((tip) => `<li>${escapeHtml(tip)}</li>`).join('');
 
-    renderAlertsCenter();
-  }
-
-  function buildCombinedAlertsList() {
-    const cropLabel = state.crop ? (state.crop.type === 'tomato' ? 'طماطم' : 'بطاطس') : 'محاصيل الطماطم والبطاطس';
-    const ageDays = state.crop ? calculateDaysBetween(state.crop.plantingDate) : 0;
     const ctx = {
       location: state.location || { name: 'منطقتك' },
       weather: state.weather,
@@ -1502,20 +1576,6 @@
       cropLabel,
       ageDays
     };
-
-    const phi = state.crop ? getActivePhiStatus() : { isBlocked: false, remainingDays: 0, pesticideName: '' };
-    const phiAlerts = phi.isBlocked
-      ? [
-          {
-            severity: 'high',
-            tag: 'فترة الأمان',
-            title: `ممنوع القطف لمتبقي ${phi.remainingDays} ${phi.remainingDays === 1 ? 'يوم' : 'أيام'}`,
-            desc: `بسبب رش: ${phi.pesticideName}. التزم بانتهاء فترة الأمان حفاظاً على سلامة المستهلك.`,
-            followUpPrompt: `متى يصبح الحصاد آمناً بعد رش ${phi.pesticideName} وما الاحتياطات المطلوبة؟`,
-            isAi: false
-          }
-        ]
-      : [];
 
     const matchedAlerts = AGRI_RULES.filter((rule) => {
       try {
@@ -1525,11 +1585,23 @@
       }
     });
 
+    const aiBanner = document.getElementById('aiFarmSummaryBanner');
     const aiAlerts =
-      state.crop && state.aiInsights && Array.isArray(state.aiInsights.alerts) ? state.aiInsights.alerts : [];
+      state.aiInsights && Array.isArray(state.aiInsights.alerts) ? state.aiInsights.alerts : [];
 
-    return [
-      ...phiAlerts,
+    if (aiBanner) {
+      if (state.aiInsightsLoading) {
+        aiBanner.textContent = 'جاري تحليل بيانات حقلك والطقس وسجلاتك بالذكاء الاصطناعي...';
+        aiBanner.classList.remove('hidden');
+      } else if (state.aiInsights && state.aiInsights.summary) {
+        aiBanner.textContent = `ملخص الذكاء الاصطناعي لحقلك اليوم: ${state.aiInsights.summary}`;
+        aiBanner.classList.remove('hidden');
+      } else {
+        aiBanner.classList.add('hidden');
+      }
+    }
+
+    const combinedAlerts = [
       ...aiAlerts.map((a) => ({
         severity: a.severity || 'medium',
         tag: a.tag || 'تنبؤ ذكي',
@@ -1547,120 +1619,104 @@
         isAi: false
       }))
     ];
-  }
-
-  function renderAlertsCenter() {
-    const combinedAlerts = buildCombinedAlertsList();
-    const totalCount = combinedAlerts.length;
-    const hasUrgent = combinedAlerts.some((a) => a.severity === 'high');
-
-    // Update Top Bar Notification Bell Counter Badge
-    const topBadge = document.getElementById('topAlertsBadge');
-    const topBtn = document.getElementById('openAlertsViewBtn');
-    if (topBadge) {
-      if (totalCount > 0) {
-        topBadge.textContent = totalCount > 9 ? '+9' : String(totalCount);
-        topBadge.classList.remove('hidden');
-        topBadge.classList.toggle('badge-urgent', hasUrgent);
-      } else {
-        topBadge.classList.add('hidden');
-        topBadge.classList.remove('badge-urgent');
-      }
-    }
-    if (topBtn) {
-      topBtn.classList.toggle('has-alerts', totalCount > 0);
-    }
-
-    const countBadge = document.getElementById('alertsCountBadge');
-    if (countBadge) countBadge.textContent = String(totalCount);
-
-    const aiBanner = document.getElementById('aiFarmSummaryBanner');
-    if (aiBanner) {
-      if (state.aiInsightsLoading) {
-        aiBanner.textContent = 'جاري تحليل بيانات حقلك والطقس وسجلاتك بالذكاء الاصطناعي...';
-        aiBanner.classList.remove('hidden');
-      } else if (state.crop && state.aiInsights && state.aiInsights.summary) {
-        aiBanner.textContent = `ملخص الذكاء الاصطناعي لحقلك اليوم: ${state.aiInsights.summary}`;
-        aiBanner.classList.remove('hidden');
-      } else {
-        aiBanner.classList.add('hidden');
-      }
-    }
 
     const alertsList = document.getElementById('proactiveAlertsList');
-    if (!alertsList) return;
+    const alertCount = combinedAlerts.length;
+    const hasHighAlert = combinedAlerts.some((a) => a.severity === 'high');
 
-    const filtered = combinedAlerts.filter((a) => {
-      if (state.alertFilter === 'high') return a.severity === 'high';
-      if (state.alertFilter === 'other') return a.severity !== 'high';
-      return true;
-    });
+    const alertsCountBadge = document.getElementById('alertsCountBadge');
+    if (alertsCountBadge) alertsCountBadge.textContent = String(alertCount);
 
-    const locName = state.location ? state.location.name : 'منطقتك';
+    // Sync Top Bar Notification Bell Badge (always visible near user's eye!)
+    const topBellBtn = document.getElementById('openAlertsViewBtn');
+    const topBadge = document.getElementById('topAlertsBadge');
+    if (topBadge && topBellBtn) {
+      topBadge.textContent = String(alertCount);
+      topBadge.classList.toggle('hidden', alertCount === 0);
+      topBadge.classList.toggle('badge-pulse', hasHighAlert);
+      topBellBtn.classList.toggle('has-alerts', alertCount > 0);
+    }
 
-    if (filtered.length === 0) {
-      const emptyMsg =
-        state.alertFilter === 'high'
-          ? `لا توجد تنبيهات عاجلة حالياً في ${locName}.`
-          : state.crop
-          ? `لا توجد مخاطر صقيع أو رطوبة حرجة حالياً في ${locName}. استمر بجدول المتابعة المعتاد.`
-          : `الطقس مستقر حالياً في ${locName}. أضف محصول الطماطم أو البطاطس لتفعيل التنبيهات الاستباقية المخصصة لعمر حقلك.`;
+    // Sync Slim 1-Line Shortcut Card on Farm Screen
+    const shortcutBtn = document.getElementById('farmAlertsShortcutBtn');
+    const shortcutTitle = document.getElementById('farmAlertsShortcutTitle');
+    const shortcutSub = document.getElementById('farmAlertsShortcutSub');
+    const shortcutCount = document.getElementById('farmAlertsShortcutCount');
+    if (shortcutBtn) {
+      shortcutBtn.classList.remove('hidden');
+      shortcutBtn.classList.toggle('urgent', hasHighAlert);
+      if (shortcutCount) shortcutCount.textContent = String(alertCount);
+      if (shortcutTitle) {
+        shortcutTitle.textContent =
+          alertCount > 0
+            ? (hasHighAlert ? `تنبيهات هامة لحقلك (${alertCount})` : `لديك ${alertCount} تنبيهات وإشعارات`)
+            : 'الإشعارات والتنبؤات الذكية';
+      }
+      if (shortcutSub) {
+        shortcutSub.textContent =
+          alertCount > 0
+            ? combinedAlerts[0].title
+            : 'الوضع مستقر — اضغط لعرض صفحة التنبيهات';
+      }
+    }
+
+    if (combinedAlerts.length === 0) {
       alertsList.innerHTML = `
         <div class="alert-item">
           <div class="alert-item-body">
             <strong class="alert-item-title">الوضع المناخي والحقلي مستقر</strong>
-            <p class="alert-item-desc">${escapeHtml(emptyMsg)}</p>
+            <p class="alert-item-desc">لا توجد مخاطر صقيع أو رطوبة حرجة حالياً في ${escapeHtml(ctx.location.name)}. استمر بجدول المتابعة المعتاد.</p>
           </div>
         </div>
       `;
-      return;
-    }
-
-    alertsList.innerHTML = filtered
-      .map((alert) => {
-        return `
-          <div class="alert-item severity-${alert.severity}">
-            <div class="alert-item-body">
-              <div class="alert-meta-top">
-                <strong class="alert-item-title">${escapeHtml(alert.title)}</strong>
-                <span class="badge ${alert.severity === 'high' ? 'badge-red' : alert.isAi ? 'badge-green' : 'badge-amber'}">${escapeHtml(alert.tag)}</span>
+    } else {
+      alertsList.innerHTML = combinedAlerts
+        .map((alert) => {
+          return `
+            <div class="alert-item severity-${alert.severity}">
+              <div class="alert-item-body">
+                <div class="alert-meta-top">
+                  <strong class="alert-item-title">${escapeHtml(alert.title)}</strong>
+                  <span class="badge ${alert.isAi ? 'badge-green' : 'badge-amber'}">${escapeHtml(alert.tag)}</span>
+                </div>
+                <p class="alert-item-desc">${escapeHtml(alert.desc)}</p>
               </div>
-              <p class="alert-item-desc">${escapeHtml(alert.desc)}</p>
+              <div class="alert-actions-row">
+                <button type="button" class="ask-alert-btn" data-ask-prompt="${escapeHtml(alert.followUpPrompt)}">
+                  ${getSvgIcon('chatMini')}
+                  <span>اسأل الصديق الذكي</span>
+                </button>
+                <button type="button" class="share-consult-btn" data-share-title="${escapeHtml(alert.title)}" data-share-body="${escapeHtml(alert.desc)}">
+                  ${getSvgIcon('share')}
+                  <span>مشاركة مع مهندس</span>
+                </button>
+              </div>
             </div>
-            <div class="alert-actions-row">
-              <button type="button" class="ask-alert-btn" data-ask-prompt="${escapeHtml(alert.followUpPrompt)}">
-                ${getSvgIcon('chatMini')}
-                <span>اسأل الصديق الذكي</span>
-              </button>
-              <button type="button" class="share-consult-btn" data-share-title="${escapeHtml(alert.title)}" data-share-body="${escapeHtml(alert.desc)}">
-                ${getSvgIcon('share')}
-                <span>مشاركة مع مهندس</span>
-              </button>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+          `;
+        })
+        .join('');
 
-    alertsList.querySelectorAll('.share-consult-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        shareCaseWithEngineer(btn.dataset.shareTitle, btn.dataset.shareBody);
+      alertsList.querySelectorAll('.share-consult-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          shareCaseWithEngineer(btn.dataset.shareTitle, btn.dataset.shareBody);
+        });
       });
-    });
 
-    alertsList.querySelectorAll('.ask-alert-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const prompt = btn.dataset.askPrompt;
-        switchTab('chat');
-        const inp = document.getElementById('chatTextInput');
-        if (inp) {
-          inp.value = prompt;
-          detectYemeniTerms(inp.value);
-          document.getElementById('chatInputForm').dispatchEvent(new Event('submit'));
-        }
+      alertsList.querySelectorAll('.ask-alert-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prompt = btn.dataset.askPrompt;
+          switchTab('chat');
+          const inp = document.getElementById('chatTextInput');
+          if (inp) {
+            inp.value = prompt;
+            detectYemeniTerms(inp.value);
+            document.getElementById('chatInputForm').dispatchEvent(new Event('submit'));
+          }
+        });
       });
-    });
+    }
   }
+
 
   function buildFarmInsightsFingerprint() {
     if (!state.crop) return '';
@@ -1685,6 +1741,10 @@
 
   async function fetchAiFarmInsights(forceRefresh = false) {
     if (!state.crop) return;
+    if (!isAppOnline()) {
+      if (forceRefresh) showToast(OFFLINE_AI_MSG, 'warn', 3600);
+      return;
+    }
     const fp = buildFarmInsightsFingerprint();
     if (!forceRefresh && state.aiInsights && state.aiInsights.fingerprint === fp && Array.isArray(state.aiInsights.alerts) && state.aiInsights.alerts.length > 0) {
       return;
@@ -2074,6 +2134,10 @@
 
     if (!text && !attachedImg) {
       showToast('اكتب سؤالك أو أرفق صورة للورقة أولاً', 'warn');
+      return;
+    }
+
+    if (!requireOnlineForAi()) {
       return;
     }
 
@@ -2489,6 +2553,7 @@
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     micBtn.addEventListener('click', async () => {
+      if (!requireOnlineForAi()) return;
       if (state.isRecording) return;
       stopActiveSpeech();
 
@@ -2731,717 +2796,6 @@
     showToast('تم تصدير السجل الزراعي بصيغة CSV', 'success');
   }
 
-
-  // --------------------------------------------------------------------------
-  // 16B. Full-Screen Live Voice & Camera Plant Consultant (Dual Engine)
-  //      Engine A: Gemini Live Bidirectional WebSocket via Ephemeral Token
-  //      Engine B: Automatic Live Voice + Camera Frame Turn Mode (Zero Failure)
-  // --------------------------------------------------------------------------
-  const liveState = {
-    isOpen: false,
-    engine: 'turn', // 'ws' | 'turn'
-    ws: null,
-    audioCtx: null,
-    micStream: null,
-    micProcessor: null,
-    camStream: null,
-    camFacing: 'environment',
-    camInterval: null,
-    isMicMuted: false,
-    isRecordingTurn: false,
-    turnRecorder: null,
-    turnChunks: [],
-    nextPlayTime: 0,
-    activeAudio: null,
-    recentTurns: []
-  };
-
-  function setLiveUIState({ statusTitle, engineSub, dotMode, orbMode, promptText, micLabel, isRecording }) {
-    const titleEl = document.getElementById('liveStatusBadge');
-    const subEl = document.getElementById('liveEngineSubtitle');
-    const dotEl = document.getElementById('liveStatusDot');
-    const orbEl = document.getElementById('liveAudioOrb');
-    const promptEl = document.getElementById('liveStagePrompt');
-    const micBtn = document.getElementById('liveMicBtn');
-    const micLabelEl = document.getElementById('liveMicLabel');
-
-    if (titleEl && statusTitle !== undefined) titleEl.textContent = statusTitle;
-    if (subEl && engineSub !== undefined) subEl.textContent = engineSub;
-    if (dotEl && dotMode !== undefined) {
-      dotEl.className = `live-status-dot ${dotMode}`;
-    }
-    if (orbEl && orbMode !== undefined) {
-      orbEl.className = `live-audio-orb ${orbMode}`;
-    }
-    if (promptEl && promptText !== undefined) promptEl.textContent = promptText;
-    if (micLabelEl && micLabel !== undefined) micLabelEl.textContent = micLabel;
-    if (micBtn && isRecording !== undefined) {
-      micBtn.classList.toggle('is-recording', Boolean(isRecording));
-    }
-  }
-
-  function showLiveCaption(text) {
-    const card = document.getElementById('liveCaptionCard');
-    const txt = document.getElementById('liveCaptionText');
-    if (!card || !txt) return;
-    const clean = String(text || '').trim();
-    if (!clean) {
-      card.classList.add('hidden');
-      return;
-    }
-    txt.textContent = clean;
-    card.classList.remove('hidden');
-  }
-
-  function captureLiveVideoFrameBase64() {
-    const video = document.getElementById('liveCameraVideo');
-    if (!video || video.classList.contains('hidden') || !video.videoWidth || !video.videoHeight) {
-      return null;
-    }
-    const maxDim = 768;
-    let w = video.videoWidth;
-    let h = video.videoHeight;
-    if (w > maxDim || h > maxDim) {
-      if (w >= h) {
-        h = Math.round((h * maxDim) / w);
-        w = maxDim;
-      } else {
-        w = Math.round((w * maxDim) / h);
-        h = maxDim;
-      }
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, w, h);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-    return dataUrl.split(',')[1] || null;
-  }
-
-  async function toggleLiveCamera(forceOff = false) {
-    const video = document.getElementById('liveCameraVideo');
-    const reticle = document.getElementById('liveScanReticle');
-    const orbStage = document.getElementById('liveOrbStage');
-    const camBtn = document.getElementById('liveToggleCamBtn');
-    const flipBtn = document.getElementById('liveFlipCamBtn');
-
-    if (liveState.camStream || forceOff) {
-      if (liveState.camInterval) {
-        clearInterval(liveState.camInterval);
-        liveState.camInterval = null;
-      }
-      if (liveState.camStream) {
-        liveState.camStream.getTracks().forEach((t) => t.stop());
-        liveState.camStream = null;
-      }
-      if (video) {
-        video.srcObject = null;
-        video.classList.add('hidden');
-      }
-      if (reticle) reticle.classList.add('hidden');
-      if (orbStage) orbStage.classList.remove('hidden');
-      if (camBtn) camBtn.classList.remove('active-cam');
-      if (flipBtn) flipBtn.classList.add('hidden');
-      return;
-    }
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast('الكاميرا المباشرة غير مدعومة في هذا المتصفح.', 'warn');
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: liveState.camFacing }, width: { ideal: 960 }, height: { ideal: 720 } },
-        audio: false
-      });
-      liveState.camStream = stream;
-      if (video) {
-        video.srcObject = stream;
-        video.classList.remove('hidden');
-      }
-      if (reticle) reticle.classList.remove('hidden');
-      if (orbStage) orbStage.classList.add('hidden');
-      if (camBtn) camBtn.classList.add('active-cam');
-      if (flipBtn) flipBtn.classList.remove('hidden');
-
-      // In WebSocket Live mode, stream 1 plant frame every 2 seconds
-      if (liveState.engine === 'ws') {
-        startLiveWsVideoFramePump();
-      }
-    } catch (_) {
-      showToast('تعذر فتح الكاميرا — يرجى السماح بصلاحية الكاميرا للمتصفح.', 'error', 4200);
-    }
-  }
-
-  function startLiveWsVideoFramePump() {
-    if (liveState.camInterval) clearInterval(liveState.camInterval);
-    liveState.camInterval = setInterval(() => {
-      if (!liveState.isOpen || liveState.engine !== 'ws' || !liveState.ws || liveState.ws.readyState !== WebSocket.OPEN) {
-        return;
-      }
-      const frameB64 = captureLiveVideoFrameBase64();
-      if (frameB64) {
-        try {
-          liveState.ws.send(
-            JSON.stringify({
-              realtimeInput: {
-                mediaChunks: [{ mimeType: 'image/jpeg', data: frameB64 }]
-              }
-            })
-          );
-        } catch (_) {}
-      }
-    }, 2000);
-  }
-
-  function downsampleBufferTo16kPcmBase64(float32Arr, inputSampleRate) {
-    const ratio = inputSampleRate / 16000;
-    const outLen = Math.max(1, Math.floor(float32Arr.length / ratio));
-    const pcm16 = new Int16Array(outLen);
-    for (let i = 0; i < outLen; i += 1) {
-      const s = Math.max(-1, Math.min(1, float32Arr[Math.floor(i * ratio)] || 0));
-      pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-    const bytes = new Uint8Array(pcm16.buffer);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 1) {
-      bin += String.fromCharCode(bytes[i]);
-    }
-    return btoa(bin);
-  }
-
-  function queuePcm24kAudioChunk(base64Pcm) {
-    try {
-      if (!liveState.audioCtx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        liveState.audioCtx = new AudioCtx();
-      }
-      if (liveState.audioCtx.state === 'suspended') {
-        liveState.audioCtx.resume();
-      }
-      const binary = atob(base64Pcm);
-      const len = binary.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i += 1) bytes[i] = binary.charCodeAt(i);
-      const int16 = new Int16Array(bytes.buffer);
-      const float32 = new Float32Array(int16.length);
-      for (let i = 0; i < int16.length; i += 1) float32[i] = int16[i] / 32768;
-
-      const audioBuf = liveState.audioCtx.createBuffer(1, float32.length, 24000);
-      audioBuf.getChannelData(0).set(float32);
-
-      const src = liveState.audioCtx.createBufferSource();
-      src.buffer = audioBuf;
-      src.connect(liveState.audioCtx.destination);
-      const now = liveState.audioCtx.currentTime;
-      const startAt = Math.max(now + 0.02, liveState.nextPlayTime);
-      src.start(startAt);
-      liveState.nextPlayTime = startAt + audioBuf.duration;
-
-      setLiveUIState({
-        statusTitle: 'صديق المزارع يتحدث...',
-        orbMode: 'state-speaking'
-      });
-      src.onended = () => {
-        if (liveState.isOpen && liveState.audioCtx && liveState.audioCtx.currentTime >= liveState.nextPlayTime - 0.08) {
-          setLiveUIState({
-            statusTitle: 'مباشر • يستمع إليك',
-            orbMode: 'state-listening'
-          });
-        }
-      };
-    } catch (_) {}
-  }
-
-  async function startLiveWsMicCapture() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      liveState.micStream = stream;
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!liveState.audioCtx) liveState.audioCtx = new AudioCtx();
-      if (liveState.audioCtx.state === 'suspended') await liveState.audioCtx.resume();
-
-      const src = liveState.audioCtx.createMediaStreamSource(stream);
-      const proc = liveState.audioCtx.createScriptProcessor(4096, 1, 1);
-      proc.onaudioprocess = (ev) => {
-        if (!liveState.isOpen || liveState.isMicMuted || !liveState.ws || liveState.ws.readyState !== WebSocket.OPEN) {
-          return;
-        }
-        const input = ev.inputBuffer.getChannelData(0);
-        const pcmB64 = downsampleBufferTo16kPcmBase64(input, liveState.audioCtx.sampleRate);
-        try {
-          liveState.ws.send(
-            JSON.stringify({
-              realtimeInput: {
-                mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: pcmB64 }]
-              }
-            })
-          );
-        } catch (_) {}
-      };
-      src.connect(proc);
-      proc.connect(liveState.audioCtx.destination);
-      liveState.micProcessor = proc;
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function switchLiveToTurnMode(reasonMsg) {
-    if (liveState.ws) {
-      try {
-        liveState.ws.close();
-      } catch (_) {}
-      liveState.ws = null;
-    }
-    if (liveState.micProcessor) {
-      try {
-        liveState.micProcessor.disconnect();
-      } catch (_) {}
-      liveState.micProcessor = null;
-    }
-    if (liveState.micStream) {
-      liveState.micStream.getTracks().forEach((t) => t.stop());
-      liveState.micStream = null;
-    }
-    liveState.engine = 'turn';
-    setLiveUIState({
-      statusTitle: 'مباشر • جاهز للاستماع',
-      engineSub: reasonMsg || 'تحدث وافتح الكاميرا لفحص نباتك فوراً',
-      dotMode: 'connected',
-      orbMode: '',
-      promptText: 'اضغط «تحدث الآن» واسأل عن نباتك، ويمكنك فتح الكاميرا لتشخيص الورقة مباشرة',
-      micLabel: 'تحدث الآن',
-      isRecording: false
-    });
-  }
-
-  async function tryConnectGeminiLiveWs(tokenData) {
-    return new Promise((resolve) => {
-      let setupDone = false;
-      const wsUrl =
-        'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=' +
-        encodeURIComponent(tokenData.token);
-
-      const failTimeout = setTimeout(() => {
-        if (!setupDone) {
-          try {
-            if (ws) ws.close();
-          } catch (_) {}
-          resolve(false);
-        }
-      }, 4500);
-
-      let ws;
-      try {
-        ws = new WebSocket(wsUrl);
-      } catch (_) {
-        clearTimeout(failTimeout);
-        resolve(false);
-        return;
-      }
-
-      liveState.ws = ws;
-      let currentCaptionAcc = '';
-
-      ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            setup: {
-              model: `models/${tokenData.model}`,
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: 'Charon' }
-                  }
-                }
-              },
-              outputAudioTranscription: {},
-              systemInstruction: {
-                parts: [{ text: tokenData.systemInstruction }]
-              }
-            }
-          })
-        );
-      };
-
-      ws.onmessage = async (event) => {
-        try {
-          const textData = typeof event.data === 'string' ? event.data : await event.data.text();
-          const msg = JSON.parse(textData);
-
-          if (msg.setupComplete) {
-            setupDone = true;
-            clearTimeout(failTimeout);
-            liveState.engine = 'ws';
-            const micOk = await startLiveWsMicCapture();
-            if (!micOk) {
-              switchLiveToTurnMode('اضغط «تحدث الآن» ومنح صلاحية الميكروفون');
-              resolve(false);
-              return;
-            }
-            if (liveState.camStream) startLiveWsVideoFramePump();
-            setLiveUIState({
-              statusTitle: 'مباشر • صوت حي متصل',
-              engineSub: 'تحدث بحرية ووجّه الكاميرا نحو النبات',
-              dotMode: 'connected',
-              orbMode: 'state-listening',
-              promptText: 'المستشار يستمع إليك مباشرة الآن — تحدث بلهجتك أو افتح الكاميرا',
-              micLabel: 'كتم الصوت',
-              isRecording: false
-            });
-            resolve(true);
-            return;
-          }
-
-          const sc = msg.serverContent;
-          if (sc) {
-            if (sc.outputTranscription && sc.outputTranscription.text) {
-              currentCaptionAcc += sc.outputTranscription.text;
-              showLiveCaption(currentCaptionAcc);
-            }
-            if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
-              for (const part of sc.modelTurn.parts) {
-                if (part && part.inlineData && part.inlineData.data) {
-                  queuePcm24kAudioChunk(part.inlineData.data);
-                }
-                if (part && part.text) {
-                  currentCaptionAcc += part.text;
-                  showLiveCaption(currentCaptionAcc);
-                }
-              }
-            }
-            if (sc.turnComplete) {
-              currentCaptionAcc = '';
-            }
-          }
-        } catch (_) {}
-      };
-
-      ws.onerror = () => {
-        clearTimeout(failTimeout);
-        if (!setupDone) {
-          resolve(false);
-        } else if (liveState.isOpen) {
-          switchLiveToTurnMode('تم التبديل تلقائياً لوضع التفاعل الفوري');
-        }
-      };
-
-      ws.onclose = () => {
-        clearTimeout(failTimeout);
-        if (!setupDone) {
-          resolve(false);
-        } else if (liveState.isOpen && liveState.engine === 'ws') {
-          switchLiveToTurnMode('تم التبديل لوضع التفاعل المباشر');
-        }
-      };
-    });
-  }
-
-  async function speakLiveTurnReply(replyText) {
-    if (!liveState.isOpen) return;
-    if (liveState.activeAudio) {
-      try {
-        liveState.activeAudio.pause();
-      } catch (_) {}
-      liveState.activeAudio = null;
-    }
-
-    setLiveUIState({
-      statusTitle: 'صديق المزارع يتحدث...',
-      dotMode: 'connected',
-      orbMode: 'state-speaking',
-      micLabel: 'تحدث الآن',
-      isRecording: false
-    });
-
-    try {
-      const resp = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'tts', text: replyText })
-      });
-      if (!liveState.isOpen) return;
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.ok && data.audioBase64) {
-          const blobUrl = base64ToBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
-          const audio = new Audio(blobUrl);
-          liveState.activeAudio = audio;
-          audio.onended = () => {
-            if (liveState.isOpen) {
-              setLiveUIState({
-                statusTitle: 'مباشر • جاهز للاستماع',
-                orbMode: '',
-                micLabel: 'تحدث الآن',
-                isRecording: false
-              });
-            }
-          };
-          await audio.play().catch(() => {});
-          return;
-        }
-      }
-    } catch (_) {}
-
-    // Fallback to device speech if TTS unavailable
-    if ('speechSynthesis' in window && liveState.isOpen) {
-      try {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(replyText);
-        u.lang = 'ar-SA';
-        u.onend = () => {
-          if (liveState.isOpen) {
-            setLiveUIState({ statusTitle: 'مباشر • جاهز للاستماع', orbMode: '' });
-          }
-        };
-        window.speechSynthesis.speak(u);
-      } catch (_) {}
-    }
-  }
-
-  async function sendLiveTurnToServer(audioBlob) {
-    const frameB64 = captureLiveVideoFrameBase64();
-    setLiveUIState({
-      statusTitle: frameB64 ? 'جاري فحص النبات وسماعك...' : 'جاري تحليل سؤالك...',
-      dotMode: 'connected',
-      orbMode: 'state-listening',
-      micLabel: 'جاري التحليل...',
-      isRecording: false
-    });
-
-    try {
-      const audioB64 = audioBlob ? await blobToBase64Data(audioBlob) : null;
-      const audioMime = audioBlob ? (audioBlob.type || 'audio/webm').split(';')[0] : 'audio/webm';
-
-      const resp = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'live_turn',
-          sessionId: getOrCreateUserSessionId(),
-          audioBase64: audioB64,
-          audioMimeType: audioMime,
-          imageBase64: frameB64,
-          imageMimeType: 'image/jpeg',
-          context: {
-            location: state.location,
-            weather: state.weather,
-            crop: state.crop ? { ...state.crop, ageDays: calculateDaysBetween(state.crop.plantingDate) } : null,
-            phiStatus: getActivePhiStatus()
-          }
-        })
-      });
-
-      if (!liveState.isOpen) return;
-
-      if (resp.ok) {
-        const data = await resp.json();
-        const reply = (data && data.reply) || 'لم ألتقط الصوت بوضوح، حاول مرة أخرى.';
-        showLiveCaption(reply);
-        await speakLiveTurnReply(reply);
-      } else {
-        showLiveCaption('تعذر الاتصال بالمستشار حالياً، حاول التحدث مرة أخرى.');
-        setLiveUIState({ statusTitle: 'مباشر • جاهز للاستماع', orbMode: '', micLabel: 'تحدث الآن' });
-      }
-    } catch (_) {
-      if (liveState.isOpen) {
-        showLiveCaption('تأكد من الاتصال بالإنترنت وحاول التحدث مجدداً.');
-        setLiveUIState({ statusTitle: 'مباشر • جاهز للاستماع', orbMode: '', micLabel: 'تحدث الآن' });
-      }
-    }
-  }
-
-  async function handleLiveMicClick() {
-    if (!liveState.isOpen) return;
-
-    // Engine A (WebSocket Live): Toggle Mute/Unmute
-    if (liveState.engine === 'ws') {
-      liveState.isMicMuted = !liveState.isMicMuted;
-      setLiveUIState({
-        statusTitle: liveState.isMicMuted ? 'الميكروفون مكتوم' : 'مباشر • يستمع إليك',
-        dotMode: liveState.isMicMuted ? '' : 'connected',
-        orbMode: liveState.isMicMuted ? '' : 'state-listening',
-        micLabel: liveState.isMicMuted ? 'إلغاء الكتم' : 'كتم الصوت',
-        isRecording: liveState.isMicMuted
-      });
-      return;
-    }
-
-    // Engine B (Interactive Turn Live): Tap to Speak -> Tap to Send (with Live Camera Frame!)
-    if (liveState.isRecordingTurn) {
-      liveState.isRecordingTurn = false;
-      const rec = liveState.turnRecorder;
-      if (rec && rec.state !== 'inactive') {
-        rec.onstop = () => {
-          const chunks = liveState.turnChunks.slice();
-          const mime = rec.mimeType || 'audio/webm';
-          if (liveState.micStream) {
-            liveState.micStream.getTracks().forEach((t) => t.stop());
-            liveState.micStream = null;
-          }
-          liveState.turnRecorder = null;
-          liveState.turnChunks = [];
-          const blob = new Blob(chunks, { type: mime });
-          if (blob.size > 600) {
-            sendLiveTurnToServer(blob);
-          } else {
-            setLiveUIState({ statusTitle: 'مباشر • جاهز للاستماع', orbMode: '', micLabel: 'تحدث الآن', isRecording: false });
-          }
-        };
-        try {
-          rec.stop();
-        } catch (_) {}
-      }
-      return;
-    }
-
-    // Stop any playing audio before recording
-    if (liveState.activeAudio) {
-      try {
-        liveState.activeAudio.pause();
-      } catch (_) {}
-      liveState.activeAudio = null;
-    }
-    if ('speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch (_) {}
-    }
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof window.MediaRecorder === 'undefined') {
-      showToast('الميكروفون غير مدعوم في هذا المتصفح.', 'warn');
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      liveState.micStream = stream;
-      liveState.turnChunks = [];
-      const pref = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
-      const chosen = pref.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-      const rec = new MediaRecorder(stream, chosen ? { mimeType: chosen, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 });
-      liveState.turnRecorder = rec;
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) liveState.turnChunks.push(ev.data);
-      };
-      liveState.isRecordingTurn = true;
-      rec.start(250);
-      setLiveUIState({
-        statusTitle: 'يستمع إليك الآن...',
-        dotMode: 'recording',
-        orbMode: 'state-listening',
-        micLabel: 'إرسال الآن',
-        isRecording: true
-      });
-    } catch (_) {
-      showToast('يرجى السماح بصلاحية الميكروفون للتحدث المباشر.', 'error', 4200);
-    }
-  }
-
-  async function openLiveConsultant() {
-    stopActiveSpeech();
-    closeAllSheets(true);
-    const overlay = document.getElementById('liveOverlay');
-    if (!overlay) return;
-
-    liveState.isOpen = true;
-    liveState.isMicMuted = false;
-    liveState.isRecordingTurn = false;
-    liveState.nextPlayTime = 0;
-    showLiveCaption('');
-    overlay.classList.remove('hidden');
-
-    setLiveUIState({
-      statusTitle: 'جاري الاتصال المباشر...',
-      engineSub: 'يتم تهيئة قناة الصوت والكاميرا الحية',
-      dotMode: '',
-      orbMode: 'state-listening',
-      promptText: 'لحظات ونبدأ الجلسة المباشرة مع صديق المزارع الذكي...',
-      micLabel: 'جاري الاتصال...',
-      isRecording: false
-    });
-
-    try {
-      const resp = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'live_token',
-          sessionId: getOrCreateUserSessionId(),
-          context: {
-            location: state.location,
-            weather: state.weather,
-            crop: state.crop ? { ...state.crop, ageDays: calculateDaysBetween(state.crop.plantingDate) } : null,
-            phiStatus: getActivePhiStatus()
-          }
-        })
-      });
-
-      if (!liveState.isOpen) return;
-
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.ok && data.token && data.model) {
-          const connected = await tryConnectGeminiLiveWs(data);
-          if (connected) return;
-        }
-      }
-    } catch (_) {}
-
-    if (liveState.isOpen) {
-      switchLiveToTurnMode('صوت وكاميرا مباشرة لفحص نباتك فوراً');
-    }
-  }
-
-  function closeLiveConsultant() {
-    liveState.isOpen = false;
-    liveState.isRecordingTurn = false;
-    toggleLiveCamera(true);
-
-    if (liveState.ws) {
-      try {
-        liveState.ws.close();
-      } catch (_) {}
-      liveState.ws = null;
-    }
-    if (liveState.turnRecorder && liveState.turnRecorder.state !== 'inactive') {
-      try {
-        liveState.turnRecorder.stop();
-      } catch (_) {}
-    }
-    liveState.turnRecorder = null;
-    if (liveState.micProcessor) {
-      try {
-        liveState.micProcessor.disconnect();
-      } catch (_) {}
-      liveState.micProcessor = null;
-    }
-    if (liveState.micStream) {
-      liveState.micStream.getTracks().forEach((t) => t.stop());
-      liveState.micStream = null;
-    }
-    if (liveState.activeAudio) {
-      try {
-        liveState.activeAudio.pause();
-      } catch (_) {}
-      liveState.activeAudio = null;
-    }
-    if ('speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch (_) {}
-    }
-
-    const overlay = document.getElementById('liveOverlay');
-    if (overlay) overlay.classList.add('hidden');
-  }
-
   // --------------------------------------------------------------------------
   // 17. Event Bindings & Bootstrap
   // --------------------------------------------------------------------------
@@ -3452,46 +2806,6 @@
     document.querySelectorAll('.nav-tab').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
-
-    // Dedicated Alerts Page Navigation & Filters
-    const openAlertsBtn = document.getElementById('openAlertsViewBtn');
-    if (openAlertsBtn) {
-      openAlertsBtn.addEventListener('click', () => {
-        const isCurrentlyAlerts = document.getElementById('view-alerts').classList.contains('active');
-        switchTab(isCurrentlyAlerts ? (state.lastMainTab || 'farm') : 'alerts');
-      });
-    }
-    const backAlertsBtn = document.getElementById('backFromAlertsBtn');
-    if (backAlertsBtn) {
-      backAlertsBtn.addEventListener('click', () => switchTab(state.lastMainTab || 'farm'));
-    }
-    document.querySelectorAll('.alert-filter-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.alertFilter = btn.dataset.alertFilter || 'all';
-        document.querySelectorAll('.alert-filter-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        renderAlertsCenter();
-      });
-    });
-
-    // Floating Live Button & Live Overlay Controls
-    const liveFab = document.getElementById('openLiveFab');
-    if (liveFab) liveFab.addEventListener('click', openLiveConsultant);
-    const closeLiveBtn = document.getElementById('closeLiveBtn');
-    if (closeLiveBtn) closeLiveBtn.addEventListener('click', closeLiveConsultant);
-    const liveEndCallBtn = document.getElementById('liveEndCallBtn');
-    if (liveEndCallBtn) liveEndCallBtn.addEventListener('click', closeLiveConsultant);
-    const liveMicBtn = document.getElementById('liveMicBtn');
-    if (liveMicBtn) liveMicBtn.addEventListener('click', handleLiveMicClick);
-    const liveCamBtn = document.getElementById('liveToggleCamBtn');
-    if (liveCamBtn) liveCamBtn.addEventListener('click', () => toggleLiveCamera(false));
-    const liveFlipBtn = document.getElementById('liveFlipCamBtn');
-    if (liveFlipBtn) {
-      liveFlipBtn.addEventListener('click', async () => {
-        liveState.camFacing = liveState.camFacing === 'environment' ? 'user' : 'environment';
-        await toggleLiveCamera(true);
-        await toggleLiveCamera(false);
-      });
-    }
 
     // Header Location Capsule
     document.getElementById('locationPillBtn').addEventListener('click', () => {
@@ -3827,28 +3141,80 @@
       refreshAiBtn.addEventListener('click', () => fetchAiFarmInsights(true));
     }
 
-    // New Isolated Chat Session Button
+    // Top Bar Notification Bell & Dedicated Alerts Page Navigation
+    const openAlertsViewBtn = document.getElementById('openAlertsViewBtn');
+    if (openAlertsViewBtn) {
+      openAlertsViewBtn.addEventListener('click', () => switchTab('alerts'));
+    }
+    const farmAlertsShortcutBtn = document.getElementById('farmAlertsShortcutBtn');
+    if (farmAlertsShortcutBtn) {
+      farmAlertsShortcutBtn.addEventListener('click', () => switchTab('alerts'));
+    }
+    const closeAlertsViewBtn = document.getElementById('closeAlertsViewBtn');
+    if (closeAlertsViewBtn) {
+      closeAlertsViewBtn.addEventListener('click', () => switchTab(state.lastMainTab || 'farm'));
+    }
+
+    // Chat Archive Index, New Chat & Delete Current Chat Buttons
+    const openArchiveBtn = document.getElementById('openChatArchiveBtn');
+    if (openArchiveBtn) {
+      openArchiveBtn.addEventListener('click', () => {
+        renderChatArchiveList();
+        openSheet('chatArchiveSheet');
+      });
+    }
+
     const newChatBtn = document.getElementById('newChatBtn');
     if (newChatBtn) {
       newChatBtn.addEventListener('click', () => {
+        createNewChatThread(true);
+      });
+    }
+
+    const archiveNewChatBtn = document.getElementById('archiveNewChatBtn');
+    if (archiveNewChatBtn) {
+      archiveNewChatBtn.addEventListener('click', () => {
+        closeAllSheets();
+        createNewChatThread(true);
+      });
+    }
+
+    const deleteCurrentChatBtn = document.getElementById('deleteCurrentChatBtn');
+    if (deleteCurrentChatBtn) {
+      deleteCurrentChatBtn.addEventListener('click', () => {
+        if (!state.chatHistory || state.chatHistory.length === 0) {
+          showToast('المحادثة الحالية فارغة بالفعل', 'warn');
+          return;
+        }
         openConfirmSheet({
-          title: 'بدء محادثة جديدة',
-          message: 'سيتم فتح محادثة جديدة نظيفة مع الاحتفاظ بملف مزرعتك وسجلاتك بالكامل. هل تريد المتابعة؟',
-          confirmLabel: 'محادثة جديدة',
+          title: 'حذف المحادثة الحالية',
+          message: 'سيتم حذف جميع رسائل هذه المحادثة نهائياً من جهازك. هل تريد المتابعة؟',
+          confirmLabel: 'حذف المحادثة',
           onConfirm: () => {
-            stopActiveSpeech();
-            const newSid = 'farmer_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
-            try {
-              localStorage.setItem(STORAGE_KEYS.SESSION_ID, newSid);
-            } catch (_) {}
-            state.chatHistory = [];
-            saveUserChatHistory([]);
-            renderChatHistory();
-            showToast('تم بدء محادثة جديدة خاصة بك', 'success');
+            deleteChatThreadById(state.activeThreadId);
+            showToast('تم حذف المحادثة بالكامل', 'success');
           }
         });
       });
     }
+
+    const archiveDeleteAllBtn = document.getElementById('archiveDeleteAllBtn');
+    if (archiveDeleteAllBtn) {
+      archiveDeleteAllBtn.addEventListener('click', () => {
+        openConfirmSheet({
+          title: 'حذف جميع المحادثات',
+          message: 'سيتم حذف سجل جميع محادثاتك السابقة من هذا الجهاز مع الاحتفاظ بملف مزرعتك والسجل الزراعي. هل تريد المتابعة؟',
+          confirmLabel: 'حذف الكل',
+          onConfirm: () => {
+            deleteAllChatThreads();
+            showToast('تم مسح جميع المحادثات السابقة', 'success');
+          }
+        });
+      });
+    }
+
+    // Floating Live Button («مباشر») & Live Studio Controls
+    setupLiveStudioEvents();
 
     // Font Size Settings Sheet & Controls (100% -> 500% + Slider + Presets)
     document.getElementById('openFontSettingsBtn').addEventListener('click', () => {
@@ -3910,25 +3276,852 @@
     }
   }
 
-  function getUserChatStorageKey() {
-    return `${STORAGE_KEYS.CHAT}_${getOrCreateUserSessionId()}`;
+  function deriveThreadTitle(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return 'محادثة جديدة';
+    const firstUser = messages.find((m) => m.role === 'user' && m.text && m.text.trim());
+    if (firstUser) {
+      const clean = firstUser.text.replace(/\s+/g, ' ').trim();
+      return clean.length > 36 ? `${clean.slice(0, 36)}...` : clean;
+    }
+    const hasImg = messages.some((m) => m.imageUrl);
+    return hasImg ? 'فحص صورة نبات' : 'استشارة زراعية';
   }
 
-  function loadUserChatHistory() {
-    const perUserKey = getUserChatStorageKey();
-    const existing = loadJSON(perUserKey, null);
-    if (Array.isArray(existing)) return existing;
-    const legacy = loadJSON(STORAGE_KEYS.CHAT, []);
-    if (Array.isArray(legacy) && legacy.length > 0) {
-      saveJSON(perUserKey, legacy.slice(-30));
-      return legacy.slice(-30);
+  function persistThreadsState() {
+    saveJSON(STORAGE_KEYS.THREADS, state.threads.slice(0, 40));
+    try {
+      if (state.activeThreadId) {
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_THREAD_ID, state.activeThreadId);
+      }
+    } catch (_) {}
+    updateChatThreadsBadge();
+  }
+
+  function updateChatThreadsBadge() {
+    const badge = document.getElementById('chatThreadsCountBadge');
+    if (!badge) return;
+    const nonEmptyCount = state.threads.filter((t) => Array.isArray(t.messages) && t.messages.length > 0).length;
+    badge.textContent = String(Math.max(1, nonEmptyCount || state.threads.length));
+  }
+
+  function initChatThreadsArchive() {
+    let savedThreads = loadJSON(STORAGE_KEYS.THREADS, null);
+    if (!Array.isArray(savedThreads)) {
+      savedThreads = [];
+      // Migrate any legacy chat messages automatically
+      const sid = getOrCreateUserSessionId();
+      const legacyPerUser = loadJSON(`${STORAGE_KEYS.CHAT}_${sid}`, null);
+      const legacyRoot = loadJSON(STORAGE_KEYS.CHAT, []);
+      const migratedMsgs = Array.isArray(legacyPerUser) && legacyPerUser.length > 0 ? legacyPerUser : legacyRoot;
+      if (Array.isArray(migratedMsgs) && migratedMsgs.length > 0) {
+        const lastTs = migratedMsgs[migratedMsgs.length - 1].timestamp || new Date().toISOString();
+        savedThreads.push({
+          id: `thread_${Date.now()}`,
+          title: deriveThreadTitle(migratedMsgs),
+          createdAt: migratedMsgs[0].timestamp || lastTs,
+          updatedAt: lastTs,
+          messages: migratedMsgs.slice(-40)
+        });
+      }
     }
-    return [];
+
+    if (savedThreads.length === 0) {
+      const nowIso = new Date().toISOString();
+      savedThreads.push({
+        id: `thread_${Date.now()}`,
+        title: 'محادثة جديدة',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        messages: []
+      });
+    }
+
+    state.threads = savedThreads;
+    const savedActiveId = localStorage.getItem(STORAGE_KEYS.ACTIVE_THREAD_ID);
+    const matched = state.threads.find((t) => t.id === savedActiveId) || state.threads[0];
+    state.activeThreadId = matched.id;
+    state.chatHistory = Array.isArray(matched.messages) ? matched.messages : [];
+    persistThreadsState();
+    return state.chatHistory;
   }
 
   function saveUserChatHistory(historyArr) {
-    const trimmed = Array.isArray(historyArr) ? historyArr.slice(-30) : [];
-    saveJSON(getUserChatStorageKey(), trimmed);
+    const trimmed = Array.isArray(historyArr) ? historyArr.slice(-40) : [];
+    state.chatHistory = trimmed;
+    let thread = state.threads.find((t) => t.id === state.activeThreadId);
+    const nowIso = new Date().toISOString();
+    if (!thread) {
+      thread = {
+        id: state.activeThreadId || `thread_${Date.now()}`,
+        title: deriveThreadTitle(trimmed),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        messages: trimmed
+      };
+      state.threads.unshift(thread);
+      state.activeThreadId = thread.id;
+    } else {
+      thread.messages = trimmed;
+      thread.title = deriveThreadTitle(trimmed);
+      thread.updatedAt = nowIso;
+    }
+    // Keep most recently updated thread at the top
+    state.threads.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+    persistThreadsState();
+  }
+
+  function createNewChatThread(notify = true) {
+    stopActiveSpeech();
+    // If current thread is already empty, reuse it cleanly
+    const current = state.threads.find((t) => t.id === state.activeThreadId);
+    if (current && (!current.messages || current.messages.length === 0)) {
+      if (notify) showToast('أنت بالفعل في محادثة جديدة جاهزة', 'success', 2200);
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const newThread = {
+      id: `thread_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: 'محادثة جديدة',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      messages: []
+    };
+    state.threads.unshift(newThread);
+    state.activeThreadId = newThread.id;
+    state.chatHistory = [];
+    // Generate fresh backend session ID so old context never bleeds into new chat
+    try {
+      const newSid = 'farmer_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+      localStorage.setItem(STORAGE_KEYS.SESSION_ID, newSid);
+    } catch (_) {}
+    persistThreadsState();
+    renderChatHistory();
+    if (notify) showToast('تم إنشاء محادثة جديدة وحفظ السابقة في الفهرس', 'success', 2600);
+  }
+
+  function openChatThreadById(threadId) {
+    const found = state.threads.find((t) => t.id === threadId);
+    if (!found) return;
+    stopActiveSpeech();
+    state.activeThreadId = found.id;
+    state.chatHistory = Array.isArray(found.messages) ? found.messages : [];
+    persistThreadsState();
+    renderChatHistory();
+    closeAllSheets();
+    switchTab('chat');
+  }
+
+  function deleteChatThreadById(threadId) {
+    stopActiveSpeech();
+    state.threads = state.threads.filter((t) => t.id !== threadId);
+    if (state.threads.length === 0) {
+      const nowIso = new Date().toISOString();
+      state.threads.push({
+        id: `thread_${Date.now()}`,
+        title: 'محادثة جديدة',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        messages: []
+      });
+    }
+    if (!state.threads.some((t) => t.id === state.activeThreadId)) {
+      state.activeThreadId = state.threads[0].id;
+    }
+    const active = state.threads.find((t) => t.id === state.activeThreadId);
+    state.chatHistory = active && Array.isArray(active.messages) ? active.messages : [];
+    persistThreadsState();
+    renderChatHistory();
+    renderChatArchiveList();
+  }
+
+  function deleteAllChatThreads() {
+    stopActiveSpeech();
+    const nowIso = new Date().toISOString();
+    const fresh = {
+      id: `thread_${Date.now()}`,
+      title: 'محادثة جديدة',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      messages: []
+    };
+    state.threads = [fresh];
+    state.activeThreadId = fresh.id;
+    state.chatHistory = [];
+    persistThreadsState();
+    renderChatHistory();
+    renderChatArchiveList();
+  }
+
+  function classifyThreadDateGroup(isoStr) {
+    const dt = new Date(isoStr || Date.now());
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const targetStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    const diffDays = Math.floor((todayStart - targetStart) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 0) return 'اليوم';
+    if (diffDays === 1) return 'أمس';
+    if (diffDays <= 7) return 'هذا الأسبوع';
+    return 'أقدم';
+  }
+
+  function formatThreadTimeLabel(isoStr) {
+    try {
+      const dt = new Date(isoStr || Date.now());
+      const d = dt.getDate();
+      const m = ARABIC_MONTHS[dt.getMonth()] || '';
+      const hh = dt.getHours();
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      const suffix = hh >= 12 ? 'م' : 'ص';
+      return `${d} ${m} • ${h12}:${mm} ${suffix}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function renderChatArchiveList() {
+    const container = document.getElementById('chatArchiveList');
+    if (!container) return;
+
+    const nonEmpty = state.threads.filter((t) => Array.isArray(t.messages) && t.messages.length > 0);
+    if (nonEmpty.length === 0) {
+      container.innerHTML = `
+        <div class="alert-item">
+          <div class="alert-item-body">
+            <strong class="alert-item-title">الفهرس فارغ حالياً</strong>
+            <p class="alert-item-desc">عند بدء أي محادثة مع صديق المزارع الذكي، ستُحفظ هنا تلقائياً ومرتبة حسب اليوم والأمس لتصفحها حتى بدون إنترنت.</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const groupOrder = ['اليوم', 'أمس', 'هذا الأسبوع', 'أقدم'];
+    const buckets = { 'اليوم': [], 'أمس': [], 'هذا الأسبوع': [], 'أقدم': [] };
+    nonEmpty.forEach((t) => {
+      const grp = classifyThreadDateGroup(t.updatedAt || t.createdAt);
+      buckets[grp].push(t);
+    });
+
+    container.innerHTML = groupOrder
+      .filter((g) => buckets[g].length > 0)
+      .map((grpName) => {
+        const rows = buckets[grpName]
+          .map((t) => {
+            const isActive = t.id === state.activeThreadId;
+            const msgCount = t.messages.length;
+            return `
+              <div class="archive-thread-card ${isActive ? 'active-thread' : ''}">
+                <button type="button" class="archive-thread-open" data-open-thread="${escapeHtml(t.id)}">
+                  <span class="archive-thread-title">${escapeHtml(t.title || 'محادثة زراعية')}</span>
+                  <span class="archive-thread-meta">${msgCount} رسائل • ${escapeHtml(formatThreadTimeLabel(t.updatedAt))}</span>
+                </button>
+                <button type="button" class="icon-btn-soft icon-btn-danger" data-del-thread="${escapeHtml(t.id)}" aria-label="حذف هذه المحادثة">
+                  ${getSvgIcon('trash')}
+                </button>
+              </div>
+            `;
+          })
+          .join('');
+        return `
+          <div class="archive-group-block">
+            <h4 class="archive-group-title">${grpName}</h4>
+            <div class="archive-group-list">${rows}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    container.querySelectorAll('[data-open-thread]').forEach((btn) => {
+      btn.addEventListener('click', () => openChatThreadById(btn.dataset.openThread));
+    });
+
+    container.querySelectorAll('[data-del-thread]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const tid = btn.dataset.delThread;
+        deleteChatThreadById(tid);
+        showToast('تم حذف المحادثة من الفهرس', 'success', 2200);
+      });
+    });
+  }
+
+  // ==========================================================================
+  // LIVE VOICE + TAP-TO-FOCUS CAMERA STUDIO ENGINE («مباشر»)
+  // ==========================================================================
+  const liveState = {
+    open: false,
+    camEnabled: false,
+    facingMode: 'environment',
+    camStream: null,
+    micStream: null,
+    recorder: null,
+    chunks: [],
+    isListening: false,
+    isProcessing: false,
+    isFocusingVision: false,
+    lockedFrame: null, // { dataUrl, base64 } captured at tap-to-focus or cam start
+    audioEl: null,
+    autoStopTimer: null
+  };
+
+  function cleanLiveArabicText(txt) {
+    return String(txt || '')
+      .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+      .replace(/[A-Za-z]+(?:[-_\s/.']+[A-Za-z0-9]+)*/g, '')
+      .replace(/[#*`>{}_~]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function playFocusLockSfx() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(740, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1120, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.12);
+      setTimeout(() => ctx.close().catch(() => {}), 220);
+    } catch (_) {}
+  }
+
+  function setLiveUiState(phase, statusText) {
+    const orb = document.getElementById('liveVoiceOrb');
+    const statusEl = document.getElementById('liveStatusText');
+    const talkBtn = document.getElementById('liveTalkBtn');
+    const talkLabel = document.getElementById('liveTalkLabel');
+
+    if (orb) {
+      orb.classList.remove('listening', 'thinking', 'speaking');
+      if (phase === 'listening' || phase === 'thinking' || phase === 'speaking') {
+        orb.classList.add(phase);
+      }
+    }
+    if (statusEl && statusText) statusEl.textContent = statusText;
+    if (talkBtn && talkLabel) {
+      talkBtn.classList.remove('recording', 'processing');
+      if (phase === 'listening') {
+        talkBtn.classList.add('recording');
+        talkLabel.textContent = 'إرسال الآن';
+      } else if (phase === 'thinking') {
+        talkBtn.classList.add('processing');
+        talkLabel.textContent = 'جاري التحليل...';
+      } else if (phase === 'speaking') {
+        talkLabel.textContent = 'مقاطعة والتحدث';
+      } else {
+        talkLabel.textContent = 'تحدث الآن';
+      }
+    }
+  }
+
+  function stopLiveAudioPlayback() {
+    if (liveState.audioEl) {
+      try {
+        liveState.audioEl.pause();
+        liveState.audioEl.currentTime = 0;
+        liveState.audioEl.onended = null;
+      } catch (_) {}
+      liveState.audioEl = null;
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+  }
+
+  function stopLiveCamera() {
+    if (liveState.camStream) {
+      try {
+        liveState.camStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      liveState.camStream = null;
+    }
+    liveState.camEnabled = false;
+    liveState.lockedFrame = null;
+    const video = document.getElementById('liveCameraVideo');
+    const focusLayer = document.getElementById('liveFocusLayer');
+    const focusPill = document.getElementById('liveFocusPill');
+    const reticle = document.getElementById('liveFocusReticle');
+    const orbWrap = document.getElementById('liveAudioOrbWrap');
+    const camBtn = document.getElementById('liveToggleCamBtn');
+    const flipBtn = document.getElementById('liveFlipCamBtn');
+
+    if (video) {
+      video.srcObject = null;
+      video.classList.add('hidden');
+    }
+    if (focusLayer) focusLayer.classList.add('hidden');
+    if (focusPill) {
+      focusPill.classList.remove('locked');
+      focusPill.textContent = 'انقر على النبات للتركيز والفحص المباشر';
+    }
+    if (reticle) {
+      reticle.classList.remove('locked', 'pulse');
+      reticle.style.top = '42%';
+      reticle.style.left = '50%';
+    }
+    if (orbWrap) orbWrap.classList.remove('hidden');
+    if (camBtn) camBtn.classList.remove('active');
+    if (flipBtn) flipBtn.classList.add('hidden');
+  }
+
+  async function startLiveCamera(facingMode = 'environment') {
+    stopLiveCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('الكاميرا المباشرة غير مدعومة في هذا المتصفح', 'warn');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode }, width: { ideal: 1080 }, height: { ideal: 720 } },
+        audio: false
+      });
+      liveState.camStream = stream;
+      liveState.camEnabled = true;
+      liveState.facingMode = facingMode;
+
+      const video = document.getElementById('liveCameraVideo');
+      const focusLayer = document.getElementById('liveFocusLayer');
+      const orbWrap = document.getElementById('liveAudioOrbWrap');
+      const camBtn = document.getElementById('liveToggleCamBtn');
+      const flipBtn = document.getElementById('liveFlipCamBtn');
+
+      if (video) {
+        video.srcObject = stream;
+        video.classList.remove('hidden');
+        video.onloadeddata = () => {
+          const initialSnap = captureLiveCameraFrame();
+          if (initialSnap) {
+            liveState.lockedFrame = initialSnap;
+          }
+        };
+        try {
+          await video.play();
+        } catch (_) {}
+      }
+      if (focusLayer) focusLayer.classList.remove('hidden');
+      if (orbWrap) orbWrap.classList.add('hidden');
+      if (camBtn) camBtn.classList.add('active');
+      if (flipBtn) flipBtn.classList.remove('hidden');
+      setLiveUiState('idle', 'الكاميرا مفتوحة — انقر على الورقة للتركيز أو اضغط «تحدث الآن»');
+    } catch (_) {
+      showToast('يرجى السماح بصلاحية الكاميرا لتصوير النبات مباشرة', 'warn', 4200);
+    }
+  }
+
+  function captureLiveCameraFrame() {
+    if (!liveState.camEnabled) return null;
+    const video = document.getElementById('liveCameraVideo');
+    const canvas = document.getElementById('liveCaptureCanvas');
+    if (!video || !canvas || !video.videoWidth || !video.videoHeight) return null;
+
+    const MAX_DIM = 1024;
+    let w = video.videoWidth;
+    let h = video.videoHeight;
+    if (w > MAX_DIM || h > MAX_DIM) {
+      if (w >= h) {
+        h = Math.round((h * MAX_DIM) / w);
+        w = MAX_DIM;
+      } else {
+        w = Math.round((w * MAX_DIM) / h);
+        h = MAX_DIM;
+      }
+    }
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    return { dataUrl, base64: dataUrl.split(',')[1] };
+  }
+
+  async function playLiveArabicVoice(replyText, audioBase64, mimeType) {
+    if (audioBase64) {
+      const mime = mimeType || 'audio/wav';
+      const blobUrl = base64ToBlobUrl(audioBase64, mime);
+      const cacheKey = cleanLiveArabicText(replyText).slice(0, 680);
+      ttsAudioCache.set(cacheKey, blobUrl);
+      idbSaveTtsClip(cacheKey, audioBase64, mime);
+
+      const audioEl = new Audio(blobUrl);
+      liveState.audioEl = audioEl;
+      setLiveUiState('speaking', 'صديق المزارع يتحدث الآن...');
+      audioEl.onended = () => {
+        liveState.audioEl = null;
+        if (liveState.open) setLiveUiState('idle', 'جاهز — انقر على النبات أو اضغط «تحدث الآن»');
+      };
+      audioEl.onerror = () => {
+        liveState.audioEl = null;
+        if (liveState.open) setLiveUiState('idle', 'جاهز — اضغط «تحدث الآن» للمتابعة');
+      };
+      try {
+        await audioEl.play();
+        return;
+      } catch (_) {}
+    }
+
+    if ('speechSynthesis' in window) {
+      const utt = new SpeechSynthesisUtterance(cleanLiveArabicText(replyText));
+      utt.lang = 'ar-SA';
+      setLiveUiState('speaking', 'صديق المزارع يتحدث الآن...');
+      utt.onend = () => {
+        if (liveState.open) setLiveUiState('idle', 'جاهز — اضغط «تحدث الآن» للمتابعة');
+      };
+      window.speechSynthesis.speak(utt);
+    } else {
+      setLiveUiState('idle', 'جاهز — اضغط «تحدث الآن» للمتابعة');
+    }
+  }
+
+  // Interactive Tap-to-Focus Handler: Snaps Reticle, Locks Sharp Frame & Instantly Sees the Plant!
+  async function handleLiveCameraTap(ev) {
+    if (!liveState.open || !liveState.camEnabled) return;
+    if (!requireOnlineForAi()) return;
+
+    const focusLayer = document.getElementById('liveFocusLayer');
+    const reticle = document.getElementById('liveFocusReticle');
+    const focusPill = document.getElementById('liveFocusPill');
+    if (!focusLayer || !reticle) return;
+
+    const rect = focusLayer.getBoundingClientRect();
+    const clientX = ev.touches && ev.touches[0] ? ev.touches[0].clientX : ev.clientX;
+    const clientY = ev.touches && ev.touches[0] ? ev.touches[0].clientY : ev.clientY;
+    const relX = Math.max(48, Math.min(rect.width - 48, clientX - rect.left));
+    const relY = Math.max(54, Math.min(rect.height - 96, clientY - rect.top));
+
+    reticle.style.left = `${relX}px`;
+    reticle.style.top = `${relY}px`;
+    reticle.classList.remove('pulse');
+    void reticle.offsetWidth;
+    reticle.classList.add('pulse', 'locked');
+
+    focusLayer.classList.remove('flash-capture');
+    void focusLayer.offsetWidth;
+    focusLayer.classList.add('flash-capture');
+
+    playFocusLockSfx();
+
+    // Try hardware continuous/single-shot autofocus if supported by mobile camera
+    if (liveState.camStream) {
+      try {
+        const track = liveState.camStream.getVideoTracks()[0];
+        if (track && typeof track.applyConstraints === 'function') {
+          await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    const snap = captureLiveCameraFrame();
+    if (!snap) return;
+    liveState.lockedFrame = snap;
+
+    if (focusPill) {
+      focusPill.classList.add('locked');
+      focusPill.textContent = 'تم تثبيت التركيز على النبات — جاري الفحص...';
+    }
+
+    if (liveState.isListening || liveState.isProcessing || liveState.isFocusingVision) {
+      if (focusPill) focusPill.textContent = 'تم تثبيت لقطة النبات بنجاح ✓';
+      return;
+    }
+
+    stopLiveAudioPlayback();
+    liveState.isFocusingVision = true;
+    setLiveUiState('thinking', 'أفحص اللقطة المركّزة الآن...');
+
+    const captionBox = document.getElementById('liveCaptionBox');
+    if (captionBox) {
+      captionBox.innerHTML = '<span class="live-caption-placeholder">تم التقاط صورة النبات بنجاح — جاري التعرف على الورقة والتشخيص...</span>';
+    }
+
+    try {
+      const resp = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'live_vision_focus',
+          sessionId: getOrCreateUserSessionId(),
+          imageBase64: snap.base64,
+          imageMimeType: 'image/jpeg',
+          context: {
+            location: state.location,
+            weather: state.weather,
+            crop: state.crop
+              ? { ...state.crop, ageDays: calculateDaysBetween(state.crop.plantingDate) }
+              : null
+          }
+        })
+      });
+
+      if (!liveState.open) return;
+
+      const data = resp.ok ? await resp.json() : null;
+      if (data && data.ok && data.reply) {
+        const cleanReply = cleanLiveArabicText(data.reply);
+        if (focusPill) focusPill.textContent = 'تمت رؤية النبات ✓ — اسأل الآن أو انقر لقطة جديدة';
+        if (captionBox) {
+          captionBox.innerHTML = `
+            <div class="live-caption-user">تم تركيز الكاميرا على النبات</div>
+            <div class="live-caption-ai">${escapeHtml(cleanReply)}</div>
+          `;
+        }
+        await playLiveArabicVoice(cleanReply, data.audioBase64, data.mimeType);
+      } else {
+        if (focusPill) focusPill.textContent = 'تم تثبيت التركيز ✓ — اضغط «تحدث الآن»';
+        setLiveUiState('idle', 'تم تثبيت صورة النبات — اضغط «تحدث الآن» واسأل');
+      }
+    } catch (_) {
+      if (focusPill) focusPill.textContent = 'تم تثبيت التركيز ✓';
+      setLiveUiState('idle', 'تم تثبيت صورة النبات — اضغط «تحدث الآن»');
+    } finally {
+      liveState.isFocusingVision = false;
+    }
+  }
+
+  function cleanupLiveMic() {
+    if (liveState.autoStopTimer) {
+      clearTimeout(liveState.autoStopTimer);
+      liveState.autoStopTimer = null;
+    }
+    if (liveState.micStream) {
+      try {
+        liveState.micStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      liveState.micStream = null;
+    }
+    liveState.recorder = null;
+    liveState.isListening = false;
+  }
+
+  async function processLiveTurn(audioBlob) {
+    if (!liveState.open) return;
+    if (!requireOnlineForAi()) {
+      setLiveUiState('idle', OFFLINE_AI_MSG);
+      return;
+    }
+
+    liveState.isProcessing = true;
+    const freshSnapshot = captureLiveCameraFrame();
+    const lockedSnapshot = liveState.lockedFrame || freshSnapshot;
+    const primaryPreviewUrl = (freshSnapshot && freshSnapshot.dataUrl) || (lockedSnapshot && lockedSnapshot.dataUrl) || null;
+
+    setLiveUiState('thinking', primaryPreviewUrl ? 'أفحص صورة النبات وأستمع لسؤالك...' : 'أحلل سؤالك الآن...');
+
+    const captionBox = document.getElementById('liveCaptionBox');
+    if (captionBox) {
+      captionBox.innerHTML = `<span class="live-caption-placeholder">${primaryPreviewUrl ? 'جاري فحص صورة النبات وصوتك...' : 'جاري تحليل كلامك وتجهيز الرد الصوتي...'}</span>`;
+    }
+
+    try {
+      const audioBase64 = await blobToBase64Data(audioBlob);
+      const audioMimeType = (audioBlob.type || 'audio/webm').split(';')[0];
+
+      const resp = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'live_turn',
+          sessionId: getOrCreateUserSessionId(),
+          audioBase64,
+          audioMimeType,
+          lockedImageBase64: lockedSnapshot ? lockedSnapshot.base64 : null,
+          imageBase64: freshSnapshot ? freshSnapshot.base64 : null,
+          imageMimeType: 'image/jpeg',
+          context: {
+            location: state.location,
+            weather: state.weather,
+            crop: state.crop
+              ? { ...state.crop, ageDays: calculateDaysBetween(state.crop.plantingDate) }
+              : null,
+            phiStatus: getActivePhiStatus()
+          }
+        })
+      });
+
+      if (!liveState.open) return;
+
+      const data = resp.ok ? await resp.json() : null;
+      if (!data || !data.ok || !data.reply) {
+        setLiveUiState('idle', 'تعذر الفهم — اضغط «تحدث الآن» وحاول مجدداً');
+        if (captionBox) {
+          captionBox.innerHTML = `<span class="live-caption-placeholder">${escapeHtml((data && data.error) || 'حاول التحدث مرة أخرى بوضوح.')}</span>`;
+        }
+        return;
+      }
+
+      const heard = cleanLiveArabicText(data.transcript) || 'استفسار صوتي مباشر';
+      const reply = cleanLiveArabicText(data.reply) || 'تم فحص الحالة، تفضل بطرح أي سؤال إضافي.';
+
+      if (captionBox) {
+        captionBox.innerHTML = `
+          <div class="live-caption-user">أنت: ${escapeHtml(heard)}</div>
+          <div class="live-caption-ai">${escapeHtml(reply)}</div>
+        `;
+        captionBox.scrollTop = captionBox.scrollHeight;
+      }
+
+      // Save Live session turn directly into user's Chat Archive
+      const nowIso = new Date().toISOString();
+      state.chatHistory.push({
+        role: 'user',
+        text: `[مباشر] ${heard}`,
+        imageUrl: primaryPreviewUrl,
+        timestamp: nowIso
+      });
+      state.chatHistory.push({
+        role: 'ai',
+        text: reply,
+        timestamp: nowIso
+      });
+      saveUserChatHistory(state.chatHistory);
+      renderChatHistory();
+
+      await playLiveArabicVoice(reply, data.audioBase64, data.mimeType);
+    } catch (_) {
+      if (liveState.open) {
+        setLiveUiState('idle', isAppOnline() ? 'حدث خطأ مؤقت — حاول مجدداً' : OFFLINE_AI_MSG);
+      }
+    } finally {
+      liveState.isProcessing = false;
+    }
+  }
+
+  async function toggleLiveTalk() {
+    if (!requireOnlineForAi()) return;
+    if (liveState.isProcessing) return;
+
+    // If currently recording -> stop & send turn
+    if (liveState.isListening && liveState.recorder) {
+      const rec = liveState.recorder;
+      rec.onstop = () => {
+        const chunksCopy = liveState.chunks.slice();
+        const mime = rec.mimeType || 'audio/webm';
+        cleanupLiveMic();
+        const blob = new Blob(chunksCopy, { type: mime });
+        if (blob.size > 600) {
+          processLiveTurn(blob);
+        } else {
+          setLiveUiState('idle', 'التسجيل قصير جداً — اضغط وتحدث بوضوح');
+        }
+      };
+      try {
+        rec.stop();
+      } catch (_) {
+        cleanupLiveMic();
+        setLiveUiState('idle', 'جاهز — اضغط «تحدث الآن»');
+      }
+      return;
+    }
+
+    // Interrupt any ongoing AI voice immediately and start listening
+    stopLiveAudioPlayback();
+
+    // Capture a fresh snapshot right as the farmer begins speaking if camera is active
+    if (liveState.camEnabled && !liveState.lockedFrame) {
+      const startSnap = captureLiveCameraFrame();
+      if (startSnap) liveState.lockedFrame = startSnap;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      showToast('التسجيل المباشر غير مدعوم في هذا المتصفح', 'warn');
+      return;
+    }
+
+    try {
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true }
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      liveState.micStream = stream;
+      liveState.chunks = [];
+      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const chosen = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const rec = new MediaRecorder(stream, chosen ? { mimeType: chosen, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 });
+      liveState.recorder = rec;
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) liveState.chunks.push(ev.data);
+      };
+
+      liveState.isListening = true;
+      setLiveUiState('listening', 'أستمع إليك الآن... اضغط «إرسال الآن» عند الانتهاء');
+      rec.start(250);
+
+      liveState.autoStopTimer = setTimeout(() => {
+        if (liveState.isListening) toggleLiveTalk();
+      }, 30000);
+    } catch (_) {
+      cleanupLiveMic();
+      showToast('يرجى السماح بصلاحية الميكروفون من إعدادات التطبيق للتحدث المباشر', 'error', 4400);
+    }
+  }
+
+  function openLiveStudio() {
+    if (!requireOnlineForAi()) return;
+    stopActiveSpeech();
+    closeAllSheets(true);
+    liveState.open = true;
+    const overlay = document.getElementById('liveStudioOverlay');
+    if (overlay) overlay.classList.remove('hidden');
+    setLiveUiState('idle', 'جاهز — افتح الكاميرا للنبات واضغط «تحدث الآن»');
+  }
+
+  function closeLiveStudio() {
+    liveState.open = false;
+    liveState.isFocusingVision = false;
+    stopLiveAudioPlayback();
+    cleanupLiveMic();
+    stopLiveCamera();
+    const overlay = document.getElementById('liveStudioOverlay');
+    if (overlay) overlay.classList.add('hidden');
+  }
+
+  function setupLiveStudioEvents() {
+    const openBtn = document.getElementById('openLiveBtn');
+    const closeBtn = document.getElementById('closeLiveStudioBtn');
+    const endBtn = document.getElementById('liveEndCallBtn');
+    const camBtn = document.getElementById('liveToggleCamBtn');
+    const flipBtn = document.getElementById('liveFlipCamBtn');
+    const talkBtn = document.getElementById('liveTalkBtn');
+    const focusLayer = document.getElementById('liveFocusLayer');
+
+    if (openBtn) openBtn.addEventListener('click', openLiveStudio);
+    if (closeBtn) closeBtn.addEventListener('click', closeLiveStudio);
+    if (endBtn) endBtn.addEventListener('click', closeLiveStudio);
+    if (focusLayer) {
+      focusLayer.addEventListener('click', handleLiveCameraTap);
+    }
+    if (camBtn) {
+      camBtn.addEventListener('click', () => {
+        if (liveState.camEnabled) {
+          stopLiveCamera();
+          setLiveUiState('idle', 'تم إيقاف الكاميرا — يمكنك التحدث صوتياً فقط');
+        } else {
+          startLiveCamera(liveState.facingMode);
+        }
+      });
+    }
+    if (flipBtn) {
+      flipBtn.addEventListener('click', () => {
+        const nextMode = liveState.facingMode === 'environment' ? 'user' : 'environment';
+        startLiveCamera(nextMode);
+      });
+    }
+    if (talkBtn) talkBtn.addEventListener('click', toggleLiveTalk);
   }
 
   function getSavedFontPx() {
@@ -3990,11 +4183,27 @@
     }
   }
 
+  function registerOfflineServiceWorker() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  }
+
   function init() {
-    state.chatHistory = loadUserChatHistory();
+    registerOfflineServiceWorker();
+    initChatThreadsArchive();
     applyFontScalePx(getSavedFontPx());
     syncFixedBarHeights();
+    updateOfflineBannerUI();
     window.addEventListener('resize', syncFixedBarHeights);
+    window.addEventListener('online', () => {
+      updateOfflineBannerUI();
+      showToast('تم استعادة الاتصال بالإنترنت — جميع ميزات الذكاء الاصطناعي جاهزة', 'success', 2800);
+    });
+    window.addEventListener('offline', () => {
+      updateOfflineBannerUI();
+      showToast('أنت الآن في وضع عدم الاتصال — يمكنك تصفح حقلك ومحادثاتك السابقة', 'warn', 3400);
+    });
     bindEvents();
     renderGovernorateGrid();
     renderVarietyChipsForCrop('tomato');
@@ -4007,7 +4216,7 @@
     }
 
     runSplashAndStartupFlow();
-    if (state.crop) {
+    if (state.crop && isAppOnline()) {
       setTimeout(() => fetchAiFarmInsights(false), 1800);
     }
   }

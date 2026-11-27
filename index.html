@@ -12,6 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -141,14 +142,15 @@
       </div>
 
       <div class="header-actions">
-        <button type="button" id="openAlertsViewBtn" class="header-guide-btn header-notif-btn" aria-label="التنبيهات والإشعارات">
+        <button type="button" id="openAlertsViewBtn" class="header-guide-btn header-bell-btn" aria-label="التنبيهات والإشعارات">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
             <path d="M13.73 21a2 2 0 0 1-3.46 0" />
           </svg>
-          <span id="topAlertsBadge" class="notif-count-badge hidden">0</span>
+          <span id="topAlertsBadge" class="bell-badge hidden">0</span>
         </button>
-                <button type="button" id="openFontSettingsBtn" class="header-guide-btn" aria-label="إعدادات حجم الخط">
+
+        <button type="button" id="openFontSettingsBtn" class="header-guide-btn" aria-label="إعدادات حجم الخط">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 7V4h16v3" />
             <path d="M9 20h6" />
@@ -178,6 +180,19 @@
     <!-- MAIN 3-SCREEN VIEWPORT                                                -->
     <!-- ===================================================================== -->
     <main class="views-container">
+      <!-- OFFLINE STATUS BANNER (Auto-visible when offline) -->
+      <div id="offlineBanner" class="offline-banner hidden" role="status">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="1" y1="1" x2="23" y2="23" />
+          <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55" />
+          <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39" />
+          <path d="M10.71 5.05A16 16 0 0 1 22.58 9" />
+          <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88" />
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+          <line x1="12" y1="20" x2="12.01" y2="20" />
+        </svg>
+        <span>وضع عدم الاتصال — بيانات مزرعتك وسجلاتك ومحادثاتك السابقة متاحة للقراءة</span>
+      </div>
       <!-- SCREEN 1: MY FARM & LIVE WEATHER -->
       <section id="view-farm" class="view-screen active" data-view="farm">
         <div class="hero-backdrop">
@@ -209,8 +224,10 @@
                     <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
                   </svg>
                 </div>
-                <span class="metric-label">الحرارة الآن</span>
-                <strong id="weatherTemp" class="metric-value">--°</strong>
+                <div class="metric-info">
+                  <span class="metric-label">الحرارة الآن</span>
+                  <strong id="weatherTemp" class="metric-value">--°</strong>
+                </div>
               </div>
 
               <div class="weather-metric">
@@ -219,8 +236,10 @@
                     <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
                   </svg>
                 </div>
-                <span class="metric-label">الرطوبة</span>
-                <strong id="weatherHumidity" class="metric-value">--%</strong>
+                <div class="metric-info">
+                  <span class="metric-label">الرطوبة</span>
+                  <strong id="weatherHumidity" class="metric-value">--%</strong>
+                </div>
               </div>
 
               <div class="weather-metric">
@@ -231,8 +250,10 @@
                     <path d="M12.6 19.4A2 2 0 1 0 14 16H2" />
                   </svg>
                 </div>
-                <span class="metric-label">الرياح</span>
-                <strong id="weatherWind" class="metric-value">-- كم/س</strong>
+                <div class="metric-info">
+                  <span class="metric-label">الرياح</span>
+                  <strong id="weatherWind" class="metric-value">-- كم/س</strong>
+                </div>
               </div>
 
               <div class="weather-metric">
@@ -243,27 +264,33 @@
                     <path d="m20 16-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4" />
                   </svg>
                 </div>
-                <span class="metric-label">صغرى الليلة</span>
-                <strong id="weatherMinTemp" class="metric-value">--°</strong>
+                <div class="metric-info">
+                  <span class="metric-label">صغرى الليلة</span>
+                  <strong id="weatherMinTemp" class="metric-value">--°</strong>
+                </div>
               </div>
             </div>
           </article>
 
-          <!-- EMPTY STATE (Shown when no crop is added yet) -->
+          <!-- EMPTY STATE (Compact Horizontal Icon-Beside-Text Layout) -->
           <article id="emptyCropState" class="card empty-state-card">
-            <div class="empty-illustration">
-              <svg width="56" height="56" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="64" height="64" rx="20" fill="#236454" fill-opacity="0.1" />
-                <path d="M32 48V28" stroke="#236454" stroke-width="3" stroke-linecap="round" />
-                <path d="M32 34C23.5 34 18 28.5 18 20.5C26 20.5 32 26 32 34Z" fill="#236454" />
-                <path d="M32 29C40 29 46 23.5 46 16C38 16 32 21.5 32 29Z" fill="#DF7A35" />
-                <path d="M21 48H43" stroke="#236454" stroke-width="3" stroke-linecap="round" />
-              </svg>
+            <div class="empty-state-row">
+              <div class="empty-illustration">
+                <svg width="46" height="46" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="64" height="64" rx="18" fill="#236454" fill-opacity="0.12" />
+                  <path d="M32 48V28" stroke="#236454" stroke-width="3.2" stroke-linecap="round" />
+                  <path d="M32 34C23.5 34 18 28.5 18 20.5C26 20.5 32 26 32 34Z" fill="#236454" />
+                  <path d="M32 29C40 29 46 23.5 46 16C38 16 32 21.5 32 29Z" fill="#DF7A35" />
+                  <path d="M21 48H43" stroke="#236454" stroke-width="3.2" stroke-linecap="round" />
+                </svg>
+              </div>
+              <div class="empty-state-copy">
+                <h3 class="card-title">ابدأ بمراقبة حقلك المكشوف</h3>
+                <p class="body-text muted-text">
+                  أضف الطماطم أو البطاطس لربط عمر النبات بالطقس الحي وتنبيهات الصقيع وفترة أمان المبيدات.
+                </p>
+              </div>
             </div>
-            <h3 class="card-title">ابدأ بمراقبة حقلك المكشوف</h3>
-            <p class="body-text muted-text">
-              أضف محصول الطماطم أو البطاطس لربط عمر النبات بالطقس الحي في منطقتك والحصول على تنبيهات الصقيع والآفات ومتابعة فترة أمان المبيدات.
-            </p>
             <button type="button" id="openAddCropBtn" class="btn btn-primary btn-block">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
                 <line x1="12" y1="5" x2="12" y2="19" />
@@ -338,7 +365,21 @@
               </div>
             </article>
 
-            
+            <button type="button" id="farmAlertsShortcutBtn" class="farm-alerts-shortcut hidden" aria-label="عرض التنبيهات والإشعارات">
+              <div class="shortcut-right">
+                <span class="shortcut-bell-circle">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  </svg>
+                </span>
+                <div class="shortcut-texts">
+                  <strong id="farmAlertsShortcutTitle">التنبيهات والإشعارات الحقلية</strong>
+                  <span id="farmAlertsShortcutSub" class="sub-label">اضغط لعرض التنبيهات والتنبؤات الذكية</span>
+                </div>
+              </div>
+              <span id="farmAlertsShortcutCount" class="badge badge-amber">0</span>
+            </button>
             </div>
           </div>
         </div>
@@ -347,24 +388,46 @@
       <!-- SCREEN 2: SMART ADVISOR CHAT -->
       <section id="view-chat" class="view-screen" data-view="chat">
         <div class="chat-layout">
+          <!-- Chat Archive / New / Delete Toolbar -->
+          <div class="chat-toolbar">
+            <button type="button" id="openChatArchiveBtn" class="chat-toolbar-btn" aria-label="فهرس المحادثات السابقة">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span>الفهرس</span>
+              <span id="chatThreadsCountBadge" class="toolbar-count-pill">1</span>
+            </button>
+
+            <div class="chat-toolbar-group">
+              <button type="button" id="newChatBtn" class="chat-toolbar-btn chat-toolbar-primary" aria-label="إنشاء محادثة جديدة">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>محادثة جديدة</span>
+              </button>
+
+              <button type="button" id="deleteCurrentChatBtn" class="chat-toolbar-btn chat-toolbar-danger" aria-label="حذف المحادثة الحالية">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                </svg>
+                <span>حذف</span>
+              </button>
+            </div>
+          </div>
+
           <div id="chatMessagesList" class="chat-messages">
             <div class="chat-welcome-card">
-              <div class="chat-welcome-top">
-                <div class="welcome-badge">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#236454" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 22V12" />
-                    <path d="M12 15c-4.5 0-8-3-8-7.5C8.5 7.5 12 10.5 12 15Z" />
-                    <path d="M12 12c4.5 0 8-3 8-7.5C15.5 4.5 12 7.5 12 12Z" />
-                  </svg>
-                  <span>مختص بالزراعة المكشوفة في اليمن</span>
-                </div>
-                <button type="button" id="newChatBtn" class="mini-pill-btn new-chat-btn" aria-label="بدء محادثة جديدة">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
-                    <line x1="12" y1="5" x2="12" y2="19" />
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                  </svg>
-                  <span>محادثة جديدة</span>
-                </button>
+              <div class="welcome-badge">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#236454" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22V12" />
+                  <path d="M12 15c-4.5 0-8-3-8-7.5C8.5 7.5 12 10.5 12 15Z" />
+                  <path d="M12 12c4.5 0 8-3 8-7.5C15.5 4.5 12 7.5 12 12Z" />
+                </svg>
+                <span>مختص بالزراعة المكشوفة في اليمن</span>
               </div>
               <h3 class="card-title">أهلاً بك في صديق المزارع الذكي</h3>
               <p class="body-text muted-text">
@@ -459,19 +522,23 @@
 
           <!-- Guard Card Shown When NO Crop Is Added Yet -->
           <article id="logNoCropGuard" class="card empty-state-card">
-            <div class="empty-illustration">
-              <svg width="54" height="54" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="64" height="64" rx="20" fill="#DF7A35" fill-opacity="0.12" />
-                <path d="M32 46V26" stroke="#236454" stroke-width="3" stroke-linecap="round" />
-                <path d="M32 32C24 32 19 27 19 19.5C26.5 19.5 32 24.5 32 32Z" fill="#236454" />
-                <path d="M32 27C39.5 27 45 22 45 15C37.5 15 32 20 32 27Z" fill="#DF7A35" />
-                <path d="M22 46H42" stroke="#0F1E26" stroke-width="3" stroke-linecap="round" />
-              </svg>
+            <div class="empty-state-row">
+              <div class="empty-illustration">
+                <svg width="46" height="46" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="64" height="64" rx="18" fill="#DF7A35" fill-opacity="0.14" />
+                  <path d="M32 46V26" stroke="#236454" stroke-width="3.2" stroke-linecap="round" />
+                  <path d="M32 32C24 32 19 27 19 19.5C26.5 19.5 32 24.5 32 32Z" fill="#236454" />
+                  <path d="M32 27C39.5 27 45 22 45 15C37.5 15 32 20 32 27Z" fill="#DF7A35" />
+                  <path d="M22 46H42" stroke="#0F1E26" stroke-width="3.2" stroke-linecap="round" />
+                </svg>
+              </div>
+              <div class="empty-state-copy">
+                <h3 class="card-title">أضف محصولاً أولاً لتفعيل السجل</h3>
+                <p class="body-text muted-text">
+                  أضف محصول الطماطم أو البطاطس أولاً لتسجيل الرش والتسميد والسقيا وحساب فترة الأمان.
+                </p>
+              </div>
             </div>
-            <h3 class="card-title">أضف محصولاً أولاً لتفعيل السجل</h3>
-            <p class="body-text muted-text">
-              لا يمكن تسجيل عمليات الرش أو التسميد أو السقيا قبل إضافة محصول الطماطم أو البطاطس لمراقبته في حقلك.
-            </p>
             <button type="button" id="logGoAddCropBtn" class="btn btn-primary btn-block">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
                 <line x1="12" y1="5" x2="12" y2="19" />
@@ -506,20 +573,20 @@
           </div>
         </div>
       </section>
-    
-      <!-- SCREEN 4: DEDICATED NOTIFICATIONS & PROACTIVE ALERTS CENTER -->
+
+      <!-- SCREEN 4: DEDICATED NOTIFICATIONS & SMART ALERTS PAGE -->
       <section id="view-alerts" class="view-screen" data-view="alerts">
         <div class="screen-body alerts-page-body">
           <div class="alerts-page-header">
-            <div class="alerts-page-title-group">
-              <button type="button" id="backFromAlertsBtn" class="icon-btn-soft" aria-label="رجوع">
+            <div class="alerts-page-title-wrap">
+              <button type="button" id="closeAlertsViewBtn" class="icon-btn-soft" aria-label="العودة">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="9 18 15 12 9 6" />
                 </svg>
               </button>
               <div>
                 <h2 class="card-title">التنبيهات والإشعارات</h2>
-                <p class="sub-label">التنبؤات الجوية والوقاية الاستباقية وفترة الأمان</p>
+                <p class="sub-label">تنبيهات الطقس والآفات وفترة الأمان لحقلك</p>
               </div>
             </div>
             <div class="alerts-header-actions">
@@ -533,14 +600,10 @@
             </div>
           </div>
 
-          <div class="alerts-filter-row" role="tablist" aria-label="تصفية التنبيهات">
-            <button type="button" class="mini-pill-btn alert-filter-btn active" data-alert-filter="all">الكل</button>
-            <button type="button" class="mini-pill-btn alert-filter-btn" data-alert-filter="high">عاجل</button>
-            <button type="button" class="mini-pill-btn alert-filter-btn" data-alert-filter="other">وقاية وإرشاد</button>
-          </div>
-
-          <div id="aiFarmSummaryBanner" class="ai-summary-banner hidden" role="status"></div>
-          <div id="proactiveAlertsList" class="alerts-stack"></div>
+          <article id="proactiveAlertsCard" class="card alerts-card">
+            <div id="aiFarmSummaryBanner" class="ai-summary-banner hidden" role="status"></div>
+            <div id="proactiveAlertsList" class="alerts-stack"></div>
+          </article>
         </div>
       </section>
     </main>
@@ -1091,34 +1154,32 @@
       </div>
     </div>
 
-    
-    <!-- Floating Action Button: Direct Live Voice & Camera Plant Consultant -->
-    <button type="button" id="openLiveFab" class="live-fab" aria-label="المستشار المباشر بالصوت والكاميرا">
+
+    <!-- ===================================================================== -->
+    <!-- FLOATING LIVE ACTION BUTTON («مباشر» — Voice + Live Camera)           -->
+    <!-- ===================================================================== -->
+    <button type="button" id="openLiveBtn" class="live-fab-btn" aria-label="محادثة مباشرة بالصوت والكاميرا">
       <span class="live-fab-dot" aria-hidden="true"></span>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M2 10v3" />
-        <path d="M6 6v11" />
-        <path d="M10 3v18" />
-        <path d="M14 8v7" />
-        <path d="M18 5v13" />
-        <path d="M22 10v3" />
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M23 7l-7 5 7 5V7z" />
+        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
       </svg>
       <span>مباشر</span>
     </button>
 
     <!-- ===================================================================== -->
-    <!-- FULL-SCREEN LIVE VOICE & CAMERA PLANT CONSULTANT (GEMINI LIVE)        -->
+    <!-- FULL-SCREEN LIVE VOICE + CAMERA STUDIO MODAL                          -->
     <!-- ===================================================================== -->
-    <div id="liveOverlay" class="live-overlay hidden" role="dialog" aria-modal="true" aria-label="المستشار الزراعي المباشر">
-      <div class="live-top-bar">
-        <div class="live-status-group">
-          <span id="liveStatusDot" class="live-status-dot"></span>
-          <div class="live-status-texts">
-            <strong id="liveStatusBadge" class="live-status-title">المستشار المباشر</strong>
-            <span id="liveEngineSubtitle" class="live-engine-sub">جاري تجهيز الاتصال الحي...</span>
+    <div id="liveStudioOverlay" class="live-studio-overlay hidden" role="dialog" aria-modal="true" aria-label="البث الزراعي المباشر">
+      <div class="live-studio-top">
+        <div class="live-studio-brand">
+          <span class="live-dot-indicator"></span>
+          <div>
+            <strong class="live-studio-title">صديق المزارع — مباشر</strong>
+            <span id="liveStatusText" class="live-status-sub">جاهز — وجّه الكاميرا للنبات واضغط للتحدث</span>
           </div>
         </div>
-        <button type="button" id="closeLiveBtn" class="live-icon-circle" aria-label="إغلاق المباشر">
+        <button type="button" id="closeLiveStudioBtn" class="live-icon-circle" aria-label="إنهاء الجلسة المباشرة">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
             <line x1="18" y1="6" x2="6" y2="18" />
             <line x1="6" y1="6" x2="18" y2="18" />
@@ -1126,59 +1187,49 @@
         </button>
       </div>
 
-      <div class="live-stage">
+      <div id="liveStage" class="live-stage">
         <video id="liveCameraVideo" class="live-camera-video hidden" autoplay playsinline muted></video>
-        <div id="liveScanReticle" class="live-scan-reticle hidden" aria-hidden="true">
-          <span class="reticle-corner rc-tl"></span>
-          <span class="reticle-corner rc-tr"></span>
-          <span class="reticle-corner rc-bl"></span>
-          <span class="reticle-corner rc-br"></span>
-          <span class="reticle-hint">وجّه الكاميرا نحو الورقة أو الثمرة وتحدث مباشرة</span>
-        </div>
+        <canvas id="liveCaptureCanvas" class="hidden"></canvas>
 
-        <div id="liveOrbStage" class="live-orb-stage">
-          <div id="liveAudioOrb" class="live-audio-orb">
-            <div class="live-orb-ring ring-1"></div>
-            <div class="live-orb-ring ring-2"></div>
-            <div class="live-orb-core">
-              <svg width="36" height="36" viewBox="0 0 40 40" fill="none">
-                <path d="M20 31V18" stroke="#EDF1F2" stroke-width="2.4" stroke-linecap="round" />
-                <path d="M20 22C14.5 22 11 18.2 11 13C16.2 13 20 16.5 20 22Z" fill="#2E806B" />
-                <path d="M20 19C25.2 19 29 15.4 29 10.5C23.8 10.5 20 13.8 20 19Z" fill="#DF7A35" />
-                <circle cx="20" cy="31" r="2.2" fill="#EDF1F2" />
-              </svg>
-            </div>
+        <!-- Tap-to-Focus Reticle Layer (Visible when Camera is ON) -->
+        <div id="liveFocusLayer" class="live-focus-layer hidden">
+          <div id="liveFocusPill" class="live-focus-pill">انقر على النبات للتركيز والفحص المباشر</div>
+          <div id="liveFocusReticle" class="live-focus-reticle" aria-hidden="true">
+            <span class="reticle-corner tl"></span>
+            <span class="reticle-corner tr"></span>
+            <span class="reticle-corner bl"></span>
+            <span class="reticle-corner br"></span>
+            <span class="reticle-cross"></span>
           </div>
-          <p id="liveStagePrompt" class="live-stage-prompt">تحدث مع صديق المزارع مباشرة أو افتح الكاميرا لفحص نباتك فوراً</p>
         </div>
 
-        <div id="liveCaptionCard" class="live-caption-card hidden" aria-live="polite">
-          <span class="live-caption-label">صديق المزارع الذكي:</span>
-          <p id="liveCaptionText" class="live-caption-text"></p>
+        <div id="liveAudioOrbWrap" class="live-orb-wrap">
+          <div id="liveVoiceOrb" class="live-voice-orb">
+            <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
+              <path d="M20 31V18" stroke="#EDF1F2" stroke-width="2.5" stroke-linecap="round" />
+              <path d="M20 22C14.5 22 11 18.2 11 13C16.2 13 20 16.5 20 22Z" fill="#2E806B" />
+              <path d="M20 19C25.2 19 29 15.4 29 10.5C23.8 10.5 20 13.8 20 19Z" fill="#DF7A35" />
+            </svg>
+          </div>
+          <p class="live-orb-hint">افتح الكاميرا لتصوير الورقة أو الثمرة وتحدث مباشرة</p>
+        </div>
+
+        <div id="liveCaptionBox" class="live-caption-box">
+          <span class="live-caption-placeholder">افتح الكاميرا وانقر على الورقة للتركيز عليها، أو اضغط «تحدث الآن» واسأل عن نباتك.</span>
         </div>
       </div>
 
       <div class="live-controls-bar">
         <button type="button" id="liveToggleCamBtn" class="live-ctrl-btn" aria-label="تشغيل أو إيقاف الكاميرا">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-            <circle cx="12" cy="13" r="4" />
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 7l-7 5 7 5V7z" />
+            <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
           </svg>
-          <span>الكاميرا</span>
-        </button>
-
-        <button type="button" id="liveMicBtn" class="live-ctrl-btn live-mic-primary" aria-label="التحدث المباشر">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-            <line x1="12" y1="19" x2="12" y2="23" />
-            <line x1="8" y1="23" x2="16" y2="23" />
-          </svg>
-          <span id="liveMicLabel">تحدث الآن</span>
+          <span id="liveCamLabel">الكاميرا</span>
         </button>
 
         <button type="button" id="liveFlipCamBtn" class="live-ctrl-btn hidden" aria-label="تبديل الكاميرا">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
             <path d="M3 3v5h5" />
             <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
@@ -1187,13 +1238,52 @@
           <span>تبديل</span>
         </button>
 
-        <button type="button" id="liveEndCallBtn" class="live-ctrl-btn live-end-btn" aria-label="إنهاء المكالمة">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+        <button type="button" id="liveTalkBtn" class="live-talk-main-btn" aria-label="تحدث الآن">
+          <svg id="liveTalkIcon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="23" />
+            <line x1="8" y1="23" x2="16" y2="23" />
+          </svg>
+          <span id="liveTalkLabel">تحدث الآن</span>
+        </button>
+
+        <button type="button" id="liveEndCallBtn" class="live-ctrl-btn live-ctrl-end" aria-label="إنهاء">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
             <line x1="18" y1="6" x2="6" y2="18" />
             <line x1="6" y1="6" x2="18" y2="18" />
           </svg>
           <span>إنهاء</span>
         </button>
+      </div>
+    </div>
+
+    <!-- 8. Chat History Archive Bottom Sheet (Per-User Index Grouped by Date) -->
+    <div id="chatArchiveSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="chatArchiveSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="chatArchiveSheetTitle" class="card-title">فهرس محادثاتك السابقة</h3>
+        <button type="button" class="sheet-close-btn" data-close-sheet="chatArchiveSheet" aria-label="إغلاق">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="sheet-body form-stack">
+        <div class="archive-top-actions">
+          <button type="button" id="archiveNewChatBtn" class="btn btn-primary archive-action-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>محادثة جديدة</span>
+          </button>
+          <button type="button" id="archiveDeleteAllBtn" class="btn btn-neutral archive-danger-btn">
+            <span>حذف الكل</span>
+          </button>
+        </div>
+        <div id="chatArchiveList" class="archive-groups-stack"></div>
       </div>
     </div>
 
