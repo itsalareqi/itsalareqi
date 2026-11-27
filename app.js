@@ -238,7 +238,13 @@
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
-      showToast('تعذر حفظ البيانات محلياً بسبب امتلاء الذاكرة', 'warn');
+      try {
+        localStorage.removeItem(STORAGE_KEYS.AI_INSIGHTS);
+        localStorage.removeItem(STORAGE_KEYS.CHAT);
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        showToast('ذاكرة المتصفح ممتلئة — يمكنك تفريغ الكاش من زر التثبيت', 'warn');
+      }
     }
   }
 
@@ -532,19 +538,51 @@
     });
   }
 
+  async function clearTtsAudioDb() {
+    try {
+      ttsAudioCache.forEach((url) => {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+      });
+      ttsAudioCache.clear();
+      const db = await openTtsDb();
+      if (!db) return;
+      const tx = db.transaction('clips', 'readwrite');
+      tx.objectStore('clips').clear();
+    } catch (_) {}
+  }
+
   async function idbSaveTtsClip(cacheKey, audioBase64, mimeType) {
     const db = await openTtsDb();
     if (!db) return;
     try {
       const tx = db.transaction('clips', 'readwrite');
-      tx.objectStore('clips').put({
-        key: cacheKey,
-        audioBase64,
-        mimeType: mimeType || 'audio/wav',
-        savedAt: Date.now()
-      });
-    } catch (_) {}
+      const store = tx.objectStore('clips');
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        try {
+          const items = Array.isArray(allReq.result) ? allReq.result : [];
+          if (items.length >= 10) {
+            items.sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+            const toRemove = items.slice(0, items.length - 9);
+            toRemove.forEach((oldItem) => {
+              if (oldItem && oldItem.key) store.delete(oldItem.key);
+            });
+          }
+          store.put({
+            key: cacheKey,
+            audioBase64,
+            mimeType: mimeType || 'audio/wav',
+            savedAt: Date.now()
+          });
+        } catch (_) {}
+      };
+    } catch (_) {
+      await clearTtsAudioDb();
+    }
   }
+
+  let browserSpeechTimer = null;
+  let browserSpeechSessionToken = 0;
 
   function resetAudioButtonUI(btnEl) {
     if (!btnEl) return;
@@ -553,6 +591,11 @@
   }
 
   function stopActiveSpeech() {
+    browserSpeechSessionToken += 1;
+    if (browserSpeechTimer) {
+      clearInterval(browserSpeechTimer);
+      browserSpeechTimer = null;
+    }
     if (activeTtsFetchController) {
       try {
         activeTtsFetchController.abort();
@@ -590,6 +633,33 @@
     return URL.createObjectURL(blob);
   }
 
+  function splitArabicSentencesForSpeech(text) {
+    const rawParts = String(text || '')
+      .split(/(?<=[.!؟،؛\n])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const chunks = [];
+    for (const part of rawParts) {
+      if (part.length <= 125) {
+        chunks.push(part);
+      } else {
+        const words = part.split(/\s+/);
+        let cur = '';
+        for (const w of words) {
+          if ((cur + ' ' + w).trim().length > 125 && cur) {
+            chunks.push(cur.trim());
+            cur = w;
+          } else {
+            cur = (cur + ' ' + w).trim();
+          }
+        }
+        if (cur) chunks.push(cur);
+      }
+    }
+    return chunks.length > 0 ? chunks : [String(text || '').trim()];
+  }
+
   function playBrowserSpeechFallback(cleanSpeechText, buttonEl) {
     if (!('speechSynthesis' in window)) {
       resetAudioButtonUI(buttonEl);
@@ -598,27 +668,63 @@
       return;
     }
 
-    const utterance = new SpeechSynthesisUtterance(cleanSpeechText);
-    utterance.lang = 'ar-SA';
-    utterance.rate = 0.96;
-    utterance.pitch = 1.0;
+    try {
+      window.speechSynthesis.cancel();
+    } catch (_) {}
 
+    const chunks = splitArabicSentencesForSpeech(cleanSpeechText);
     const voices = window.speechSynthesis.getVoices();
     const arabicVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ar'));
-    if (arabicVoice) utterance.voice = arabicVoice;
+    const token = ++browserSpeechSessionToken;
 
     state.activeSpeakingBtn = buttonEl;
     buttonEl.classList.remove('loading-audio');
     buttonEl.classList.add('speaking');
     buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
 
-    utterance.onend = () => {
-      if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
+    // Keep Android Chrome SpeechSynthesis alive across multi-sentence playback
+    if (browserSpeechTimer) clearInterval(browserSpeechTimer);
+    browserSpeechTimer = setInterval(() => {
+      if (token !== browserSpeechSessionToken) {
+        clearInterval(browserSpeechTimer);
+        browserSpeechTimer = null;
+        return;
+      }
+      try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch (_) {}
+    }, 3500);
+
+    let idx = 0;
+    const speakNextChunk = () => {
+      if (token !== browserSpeechSessionToken) return;
+      if (idx >= chunks.length) {
+        if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
+        return;
+      }
+      const utt = new SpeechSynthesisUtterance(chunks[idx]);
+      idx += 1;
+      utt.lang = 'ar-SA';
+      utt.rate = 0.96;
+      utt.pitch = 1.0;
+      if (arabicVoice) utt.voice = arabicVoice;
+
+      utt.onend = () => {
+        if (token === browserSpeechSessionToken) {
+          speakNextChunk();
+        }
+      };
+      utt.onerror = () => {
+        if (token === browserSpeechSessionToken) {
+          speakNextChunk();
+        }
+      };
+      window.speechSynthesis.speak(utt);
     };
-    utterance.onerror = () => {
-      if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
-    };
-    window.speechSynthesis.speak(utterance);
+
+    speakNextChunk();
   }
 
   async function toggleSpeakAiReply(rawText, buttonEl) {
@@ -628,12 +734,13 @@
 
     const cleanSpeechText = String(rawText)
       .replace(/[#*`>_~•▪●-]+/g, ' ')
+      .replace(/\s*\n+\s*/g, '، ')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (!cleanSpeechText) return;
 
-    const cacheKey = cleanSpeechText.slice(0, 680);
+    const cacheKey = cleanSpeechText.slice(0, 1600);
     const audioEl = new Audio();
     audioEl.preload = 'auto';
 
@@ -644,6 +751,15 @@
       buttonEl.classList.remove('loading-audio');
       buttonEl.classList.add('speaking');
       buttonEl.innerHTML = `${getSvgIcon('stopSquare')}<span>إيقاف الصوت</span>`;
+
+      audioEl.onloadedmetadata = () => {
+        // Guard against truncated 1-line audio clips on long messages
+        const minExpectedSec = Math.min(8, Math.max(1.4, cleanSpeechText.length * 0.022));
+        if (Number.isFinite(audioEl.duration) && audioEl.duration > 0 && audioEl.duration < minExpectedSec && cleanSpeechText.length > 140) {
+          stopActiveSpeech();
+          playBrowserSpeechFallback(cleanSpeechText, buttonEl);
+        }
+      };
 
       audioEl.onended = () => {
         if (state.activeSpeakingBtn === buttonEl) stopActiveSpeech();
@@ -667,13 +783,13 @@
       }
     };
 
-    // 1. Check in-memory cache (works offline & 0 API calls)
+    // 1. Check in-memory cache
     if (ttsAudioCache.has(cacheKey)) {
       await playBlobUrl(ttsAudioCache.get(cacheKey));
       return;
     }
 
-    // 2. Check persistent IndexedDB cache (survives reload & works offline!)
+    // 2. Check persistent IndexedDB cache
     const persisted = await idbGetTtsClip(cacheKey);
     if (persisted && persisted.audioBase64) {
       const blobUrl = base64ToBlobUrl(persisted.audioBase64, persisted.mimeType || 'audio/wav');
@@ -719,7 +835,6 @@
       }
 
       activeTtsFetchController = null;
-      showToast('تم الوصول للحد المؤقت للنطق الذكي؛ جاري التشغيل بالصوت الاحتياطي.', 'warn', 3200);
       playBrowserSpeechFallback(cleanSpeechText, buttonEl);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
@@ -3630,14 +3745,14 @@
       muteBtn.classList.remove('muted', 'ai-speaking');
       if (liveState.muted) {
         muteBtn.classList.add('muted');
-        muteLabel.textContent = 'الميكروفون مكتوم';
+        muteLabel.textContent = 'مكتوم';
       } else if (phase === 'speaking') {
         muteBtn.classList.add('ai-speaking');
-        muteLabel.textContent = 'يتحدث — قاطعه بأي وقت';
+        muteLabel.textContent = 'يتحدث...';
       } else if (phase === 'thinking') {
-        muteLabel.textContent = 'يفكر ويرد الآن...';
+        muteLabel.textContent = 'جاري الرد...';
       } else {
-        muteLabel.textContent = 'يستمع تلقائياً';
+        muteLabel.textContent = 'يستمع';
       }
     }
   }
@@ -3755,7 +3870,7 @@
     }
 
     liveState.isAiSpeaking = true;
-    setLiveUiState('speaking', 'صديق المزارع يتحدث... (تحدث لمقاطعته)');
+    setLiveUiState('speaking', 'يتحدث الآن...');
 
     liveState.activeAudioSources.push(source);
     source.onended = () => {
@@ -3763,7 +3878,7 @@
       if (liveState.activeAudioSources.length === 0) {
         liveState.isAiSpeaking = false;
         if (liveState.open && !liveState.muted) {
-          setLiveUiState('listening', 'مباشر — أستمع إليك تلقائياً...');
+          setLiveUiState('listening', 'يستمع إليك...');
         }
       }
     };
@@ -4065,7 +4180,7 @@
             stopLiveAudioPlayback();
             liveState.currentAiCaption = '';
             if (liveState.open && !liveState.muted) {
-              setLiveUiState('listening', 'مباشر — أستمع إليك تلقائياً...');
+              setLiveUiState('listening', 'يستمع إليك...');
             }
             return;
           }
@@ -4098,7 +4213,7 @@
             liveState.currentUserCaption = '';
             liveState.currentAiCaption = '';
             if (!liveState.isAiSpeaking && liveState.open && !liveState.muted) {
-              setLiveUiState('listening', 'مباشر — أستمع إليك تلقائياً...');
+              setLiveUiState('listening', 'يستمع إليك...');
             }
           }
         } catch (_) {}
@@ -4129,7 +4244,7 @@
   async function connectGeminiLiveSession() {
     if (!liveState.open || !requireOnlineForAi()) return;
 
-    setLiveUiState('thinking', 'جاري فتح قناة جيمناي لايف المباشرة...');
+    setLiveUiState('thinking', 'جاري الاتصال...');
 
     try {
       const resp = await fetch('/api/gemini', {
@@ -4176,7 +4291,7 @@
             }
             if (attempt.connected) {
               liveState.vadFallbackActive = false;
-              setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+              setLiveUiState('listening', 'يستمع إليك...');
               return;
             }
           }
@@ -4187,7 +4302,7 @@
     // If carrier/network blocks WebSockets, seamlessly enable Hands-Free Auto-VAD Fallback!
     if (liveState.open) {
       liveState.vadFallbackActive = true;
-      setLiveUiState('listening', 'مباشر (تلقائي) — تحدث الآن وسأرد عليك فوراً...');
+      setLiveUiState('listening', 'يستمع إليك...');
     }
   }
 
@@ -4215,7 +4330,7 @@
         if (ev.data && ev.data.size > 0) liveState.vadChunks.push(ev.data);
       };
       rec.start(200);
-      setLiveUiState('listening', 'أسمعك الآن... أكمل كلامك وسأرد تلقائياً');
+      setLiveUiState('listening', 'يستمع إليك...');
     } catch (_) {
       liveState.vadRecording = false;
     }
@@ -4232,12 +4347,12 @@
       liveState.vadChunks = [];
       const blob = new Blob(chunksCopy, { type: mime });
       if (blob.size < 900 || !liveState.open) {
-        if (liveState.open) setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+        if (liveState.open) setLiveUiState('listening', 'يستمع إليك...');
         return;
       }
 
       liveState.vadProcessing = true;
-      setLiveUiState('thinking', 'جاري الرد عليك بصوت مباشر...');
+      setLiveUiState('thinking', 'جاري الرد...');
 
       const freshSnap = captureLiveCameraFrame();
       const lockedSnap = liveState.lockedFrame || freshSnap;
@@ -4279,27 +4394,27 @@
             const blobUrl = base64ToBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
             const audioEl = new Audio(blobUrl);
             liveState.isAiSpeaking = true;
-            setLiveUiState('speaking', 'صديق المزارع يتحدث...');
+            setLiveUiState('speaking', 'يتحدث الآن...');
             audioEl.onended = () => {
               liveState.isAiSpeaking = false;
-              if (liveState.open) setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+              if (liveState.open) setLiveUiState('listening', 'يستمع إليك...');
             };
             audioEl.onerror = () => {
               liveState.isAiSpeaking = false;
-              if (liveState.open) setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+              if (liveState.open) setLiveUiState('listening', 'يستمع إليك...');
             };
             await audioEl.play().catch(() => {
               liveState.isAiSpeaking = false;
-              setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+              setLiveUiState('listening', 'يستمع إليك...');
             });
           } else {
-            setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+            setLiveUiState('listening', 'يستمع إليك...');
           }
         } else {
-          setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+          setLiveUiState('listening', 'يستمع إليك...');
         }
       } catch (_) {
-        if (liveState.open) setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+        if (liveState.open) setLiveUiState('listening', 'يستمع إليك...');
       } finally {
         liveState.vadProcessing = false;
       }
@@ -4442,7 +4557,7 @@
         }
       }, 1500);
 
-      setLiveUiState('listening', 'الكاميرا مفتوحة — انقر على الورقة للتركيز أو تحدث مباشرة');
+      setLiveUiState('listening', 'الكاميرا مفتوحة — انقر على النبات أو تحدث');
     } catch (_) {
       showToast('يرجى السماح بصلاحية الكاميرا لتصوير النبات مباشرة', 'warn', 4200);
     }
@@ -4560,19 +4675,19 @@
           const blobUrl = base64ToBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
           const aEl = new Audio(blobUrl);
           liveState.isAiSpeaking = true;
-          setLiveUiState('speaking', 'صديق المزارع يتحدث...');
+          setLiveUiState('speaking', 'يتحدث الآن...');
           aEl.onended = () => {
             liveState.isAiSpeaking = false;
-            if (liveState.open) setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+            if (liveState.open) setLiveUiState('listening', 'يستمع إليك...');
           };
           await aEl.play().catch(() => {
             liveState.isAiSpeaking = false;
-            setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+            setLiveUiState('listening', 'يستمع إليك...');
           });
         }
       }
     } catch (_) {
-      setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+      setLiveUiState('listening', 'يستمع إليك...');
     }
   }
 
@@ -4597,11 +4712,11 @@
     if (overlay) overlay.classList.remove('hidden');
     if (captionBox) {
       captionBox.innerHTML =
-        '<span class="live-caption-placeholder">تحدث الآن بصوتك مباشرة دون ضغط أي زر؛ يمكنك أيضاً فتح الكاميرا لتصوير النبات.</span>';
+        '<span class="live-caption-placeholder">تحدث الآن وسيبدأ الحوار مباشرة...</span>';
     }
 
     ensurePlaybackAudioContext();
-    setLiveUiState('thinking', 'جاري تجهيز الميكروفون والبث المباشر...');
+    setLiveUiState('thinking', 'جاري الاتصال...');
 
     const micOk = await startLiveMicrophonePipeline();
     if (!micOk || !liveState.open) return;
@@ -4652,9 +4767,9 @@
       muteBtn.addEventListener('click', () => {
         liveState.muted = !liveState.muted;
         if (liveState.muted) {
-          setLiveUiState('idle', 'الميكروفون مكتوم — اضغط لإعادة الاستماع التلقائي');
+          setLiveUiState('idle', 'الميكروفون مكتوم');
         } else {
-          setLiveUiState('listening', 'مباشر — تحدث الآن، أستمع إليك تلقائياً...');
+          setLiveUiState('listening', 'يستمع إليك...');
         }
       });
     }
@@ -4663,7 +4778,7 @@
       camBtn.addEventListener('click', () => {
         if (liveState.camEnabled) {
           stopLiveCamera();
-          setLiveUiState('listening', 'تم إيقاف الكاميرا — أستمع إليك صوتياً تلقائياً');
+          setLiveUiState('listening', 'يستمع إليك...');
         } else {
           startLiveCamera(liveState.facingMode);
         }
@@ -4737,6 +4852,144 @@
     }
   }
 
+
+  // ==========================================================================
+  // UNIVERSAL CROSS-PLATFORM PWA INSTALL & CACHE RECOVERY CONTROLLER
+  // ==========================================================================
+  let deferredInstallPrompt = null;
+
+  function isRunningStandalonePwa() {
+    return (
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      (window.matchMedia && window.matchMedia('(display-mode: minimal-ui)').matches) ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function updateInstallUiVisibility() {
+    const installed = isRunningStandalonePwa();
+    const topBtn = document.getElementById('installAppTopBtn');
+    const bannerCard = document.getElementById('pwaInstallBannerCard');
+    if (topBtn) topBtn.classList.toggle('hidden', installed);
+    if (bannerCard) bannerCard.classList.toggle('hidden', installed);
+  }
+
+  function renderPwaDeviceInstructions() {
+    const stepsBox = document.getElementById('pwaManualStepsBox');
+    const nativeBtn = document.getElementById('pwaNativePromptBtn');
+    if (!stepsBox) return;
+
+    if (nativeBtn) {
+      nativeBtn.classList.toggle('hidden', !deferredInstallPrompt);
+    }
+
+    const ua = navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+
+    let steps = [];
+    if (isIos) {
+      steps = [
+        'اضغط على زر المشاركة (مربع يخرج منه سهم للأعلى) في شريط متصفح سفاري بالأسفل أو الأعلى.',
+        'مرّر القائمة واختر «إضافة إلى الصفحة الرئيسية» (Add to Home Screen).',
+        'اضغط «إضافة» بالأعلى ليظهر التطبيق بأيقونته على شاشة هاتفك.'
+      ];
+    } else if (isAndroid) {
+      steps = [
+        'إذا ظهر زر «تثبيت التطبيق الآن» بالأعلى فاضغطه مباشرة للتثبيت الفوري.',
+        'أو اضغط على قائمة المتصفح (⋮ الثلاث نقاط بالأعلى أو الأسفل).',
+        'اختر «تثبيت التطبيق» (Install app) أو «الإضافة إلى الشاشة الرئيسية» ثم اضغط «تثبيت».'
+      ];
+    } else {
+      steps = [
+        'اضغط على زر «تثبيت التطبيق الآن» بالأعلى أو أيقونة التثبيت في شريط عنوان المتصفح.',
+        'أكد التثبيت ليُضاف «صديق المزارع الذكي» إلى تطبيقات سطح المكتب وشريط المهام.'
+      ];
+    }
+
+    stepsBox.innerHTML = steps
+      .map(
+        (txt, i) => `
+          <div class="pwa-step-item">
+            <span class="pwa-step-num">${i + 1}</span>
+            <span>${escapeHtml(txt)}</span>
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  async function triggerUniversalPwaInstall() {
+    if (deferredInstallPrompt) {
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+          closeAllSheets();
+          updateInstallUiVisibility();
+          showToast('جاري تثبيت التطبيق على شاشتك الرئيسية...', 'success', 4000);
+          return;
+        }
+      } catch (_) {}
+    }
+
+    renderPwaDeviceInstructions();
+    openSheet('pwaInstallSheet');
+  }
+
+  async function clearBrowserCacheAndRepairPwa() {
+    showToast('جاري تفريغ الكاش القديم وتجهيز التثبيت...', 'success', 2600);
+    try {
+      await clearTtsAudioDb();
+      localStorage.removeItem(STORAGE_KEYS.AI_INSIGHTS);
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+        await navigator.serviceWorker.register('/sw.js');
+      }
+      showToast('تم تنظيف الكاش بنجاح — جاري إعادة التحميل...', 'success', 2000);
+      setTimeout(() => {
+        window.location.reload();
+      }, 900);
+    } catch (_) {
+      window.location.reload();
+    }
+  }
+
+  function setupPwaInstallSystem() {
+    updateInstallUiVisibility();
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallUiVisibility();
+      const nativeBtn = document.getElementById('pwaNativePromptBtn');
+      if (nativeBtn) nativeBtn.classList.remove('hidden');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      closeAllSheets();
+      updateInstallUiVisibility();
+      showToast('تم تثبيت «صديق المزارع الذكي» بنجاح على جهازك!', 'success', 4200);
+    });
+
+    const topInstallBtn = document.getElementById('installAppTopBtn');
+    const bannerInstallBtn = document.getElementById('installAppBannerBtn');
+    const nativePromptBtn = document.getElementById('pwaNativePromptBtn');
+    const clearCacheBtn = document.getElementById('clearPwaCacheBtn');
+
+    if (topInstallBtn) topInstallBtn.addEventListener('click', triggerUniversalPwaInstall);
+    if (bannerInstallBtn) bannerInstallBtn.addEventListener('click', triggerUniversalPwaInstall);
+    if (nativePromptBtn) nativePromptBtn.addEventListener('click', triggerUniversalPwaInstall);
+    if (clearCacheBtn) clearCacheBtn.addEventListener('click', clearBrowserCacheAndRepairPwa);
+  }
+
   function registerOfflineServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -4745,6 +4998,7 @@
 
   function init() {
     registerOfflineServiceWorker();
+    setupPwaInstallSystem();
     initChatThreadsArchive();
     applyFontScalePx(getSavedFontPx());
     syncFixedBarHeights();

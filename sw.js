@@ -1,5 +1,7 @@
-const CACHE_NAME = 'sadiq-almuzarea-v15-shell';
-const APP_SHELL = [
+const CACHE_NAME = 'sadiq-almuzarea-v16-shell';
+const FONT_CACHE_NAME = 'sadiq-almuzarea-v16-fonts';
+
+const CORE_SHELL = [
   '/',
   '/index.html',
   '/style.css',
@@ -7,20 +9,91 @@ const APP_SHELL = [
   '/manifest.json'
 ];
 
+const ICON_ASSETS = [
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/icon.svg',
+  '/apple-touch-icon.png',
+  '/favicon.ico'
+];
+
+async function purgeLegacyCaches() {
+  try {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((k) => k !== CACHE_NAME && k !== FONT_CACHE_NAME)
+        .map((k) => caches.delete(k).catch(() => false))
+    );
+  } catch (_) {}
+}
+
+async function safeCachePut(cacheName, request, response) {
+  if (!response || !response.ok) return;
+  try {
+    const cache = await caches.open(cacheName);
+    await cache.put(request, response.clone());
+  } catch (err) {
+    // Handle QuotaExceededError gracefully: clear font cache & retry once
+    try {
+      await caches.delete(FONT_CACHE_NAME);
+      const cache = await caches.open(cacheName);
+      await cache.put(request, response.clone());
+    } catch (_) {
+      // Never crash SW on low-storage phones
+    }
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {})
+    (async () => {
+      await purgeLegacyCaches();
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        // Cache core files individually so a single failure or tight quota never aborts SW install
+        for (const asset of [...CORE_SHELL, ...ICON_ASSETS]) {
+          try {
+            const resp = await fetch(asset, { cache: 'reload' });
+            if (resp && resp.ok) {
+              await cache.put(asset, resp);
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    })()
   );
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    (async () => {
+      await purgeLegacyCaches();
+      await self.clients.claim();
+    })()
   );
-  self.clients.claim();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'CLEAR_ALL_CACHES') {
+    event.waitUntil(
+      (async () => {
+        try {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+          const cache = await caches.open(CACHE_NAME);
+          for (const asset of [...CORE_SHELL, ...ICON_ASSETS]) {
+            try {
+              const resp = await fetch(asset, { cache: 'reload' });
+              if (resp && resp.ok) await cache.put(asset, resp);
+            } catch (_) {}
+          }
+        } catch (_) {}
+      })()
+    );
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -29,7 +102,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never cache dynamic API calls or live weather requests
+  // Never cache dynamic API calls or live weather/geocoding requests
   if (
     url.pathname.startsWith('/api/') ||
     url.hostname.includes('open-meteo.com') ||
@@ -40,25 +113,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin app shell: Network-first when online (so updates apply instantly), cache fallback when offline
+  // Same-origin app shell & icons: Network-first when online, cache fallback when offline
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(req)
         .then((networkResp) => {
           if (networkResp && networkResp.ok) {
-            const copy = networkResp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+            safeCachePut(CACHE_NAME, req, networkResp.clone());
           }
           return networkResp;
         })
-        .catch(() =>
-          caches.match(req).then((cached) => cached || caches.match('/index.html'))
-        )
+        .catch(async () => {
+          const cached = await caches.match(req);
+          if (cached) return cached;
+          if (req.mode === 'navigate') {
+            return (await caches.match('/index.html')) || (await caches.match('/'));
+          }
+          return new Response('', { status: 503, statusText: 'Offline' });
+        })
     );
     return;
   }
 
-  // Google Fonts: Cache-first so Arabic Tajawal font remains crisp offline
+  // Google Fonts: Cache-first with quota protection
   if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com')) {
     event.respondWith(
       caches.match(req).then((cached) => {
@@ -66,8 +143,7 @@ self.addEventListener('fetch', (event) => {
         return fetch(req)
           .then((resp) => {
             if (resp && resp.ok) {
-              const copy = resp.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+              safeCachePut(FONT_CACHE_NAME, req, resp.clone());
             }
             return resp;
           })

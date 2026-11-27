@@ -307,7 +307,7 @@ function pcmBase64ToWavBase64(pcmBase64, mimeType = 'audio/L16;codec=pcm;rate=24
 // Natural Arabic TTS via Server-Side Gemini Live WebSocket + REST TTS Cascade
 // (With Thinking Disabled so ZERO English reasoning leaks into audio or text)
 // ============================================================================
-function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 5800) {
+function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, maxTotalMs = 22000) {
   return new Promise((resolve) => {
     if (typeof WebSocket !== 'function') {
       return resolve({ ok: false, error: 'No server WebSocket' });
@@ -317,11 +317,13 @@ function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 580
     const pcmChunks = [];
     let sampleRate = 24000;
     let ws = null;
+    let idleTimer = null;
 
     const finish = (result) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimeout(totalTimer);
+      if (idleTimer) clearTimeout(idleTimer);
       if (ws) {
         try {
           ws.close();
@@ -330,7 +332,24 @@ function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 580
       resolve(result);
     };
 
-    const timer = setTimeout(() => {
+    const resetIdleWatchdog = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      // Once audio starts streaming, wait up to 4.2s of silence before concluding stream
+      idleTimer = setTimeout(() => {
+        if (pcmChunks.length > 0) {
+          finish({
+            ok: true,
+            audioBase64: pcmBuffersToWavBase64(pcmChunks, sampleRate),
+            mimeType: 'audio/wav',
+            model: modelId
+          });
+        } else {
+          finish({ ok: false, error: `Live WS idle timeout (${modelId})` });
+        }
+      }, 4200);
+    };
+
+    const totalTimer = setTimeout(() => {
       if (pcmChunks.length > 0) {
         finish({
           ok: true,
@@ -341,7 +360,7 @@ function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 580
       } else {
         finish({ ok: false, error: `Live WS timeout (${modelId})` });
       }
-    }, timeoutMs);
+    }, maxTotalMs);
 
     try {
       const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
@@ -364,7 +383,7 @@ function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 580
             systemInstruction: {
               parts: [
                 {
-                  text: 'أنت قارئ نصوص عربي فصيح. انطق النص الذي يرسله المستخدم حرفياً وبصوت عربي طبيعي وواضح ودافئ، دون إضافة أي مقدمة أو تحية أو تعليق أو كلمة إنجليزية.'
+                  text: 'أنت قارئ نصوص عربي فصيح. اقرأ النص التالي كاملاً من أول كلمة إلى آخر كلمة بصوت عربي طبيعي وواضح ومتصل، دون التوقف عند السطر الأول ودون اختصار أو حذف أي جملة، ودون إضافة أي مقدمة أو كلمة إنجليزية.'
                 }
               ]
             }
@@ -393,7 +412,16 @@ function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 580
             ws.send(
               JSON.stringify({
                 clientContent: {
-                  turns: [{ role: 'user', parts: [{ text: textToSpeak }] }],
+                  turns: [
+                    {
+                      role: 'user',
+                      parts: [
+                        {
+                          text: `اقرأ النص التالي كاملاً حتى نهايته:\n${textToSpeak}`
+                        }
+                      ]
+                    }
+                  ],
                   turnComplete: true
                 }
               })
@@ -404,13 +432,13 @@ function synthesizeSingleLiveWsTts(apiKey, modelId, textToSpeak, timeoutMs = 580
           const serverContent = msg.serverContent;
           if (serverContent && serverContent.modelTurn && Array.isArray(serverContent.modelTurn.parts)) {
             for (const part of serverContent.modelTurn.parts) {
-              // Strictly skip any internal thought parts
               if (part && part.thought) continue;
               if (part && part.inlineData && part.inlineData.data) {
                 const mType = String(part.inlineData.mimeType || '');
                 const rMatch = mType.match(/rate=(\d+)/i);
                 if (rMatch) sampleRate = parseInt(rMatch[1], 10);
                 pcmChunks.push(Buffer.from(part.inlineData.data, 'base64'));
+                resetIdleWatchdog();
               }
             }
           }
@@ -458,15 +486,16 @@ async function synthesizeNaturalArabicTts(apiKey, catalog, rawText) {
   const cleanText = sanitizePersonaOutput(
     String(rawText || '')
       .replace(/[#*`>_~•▪●]+/g, ' ')
+      .replace(/\s*\n+\s*/g, '، ')
       .replace(/\s+/g, ' ')
       .trim()
-  ).slice(0, 680);
+  ).slice(0, 1600);
 
   if (!cleanText || !apiKey) {
     return { ok: false, error: 'Missing text or key' };
   }
 
-  // 1. Primary: Unlimited RPD Gemini Live API Audio via Server WebSocket
+  // 1. Primary: Unlimited RPD Gemini Live API Audio via Server WebSocket (up to 22s full-reply streaming)
   if (typeof WebSocket === 'function') {
     const liveModels = resolvePriorityModels(
       catalog.liveModels,
@@ -476,7 +505,7 @@ async function synthesizeNaturalArabicTts(apiKey, catalog, rawText) {
     );
     for (const lm of liveModels) {
       if (isModelInCooldown(lm)) continue;
-      const wsRes = await synthesizeSingleLiveWsTts(apiKey, lm, cleanText, 5500);
+      const wsRes = await synthesizeSingleLiveWsTts(apiKey, lm, cleanText, 22000);
       if (wsRes.ok) {
         return wsRes;
       }
@@ -484,7 +513,7 @@ async function synthesizeNaturalArabicTts(apiKey, catalog, rawText) {
     }
   }
 
-  // 2. Secondary: 4 Dedicated Gemini REST TTS Models (pass cleanText directly, zero extra instructions)
+  // 2. Secondary: 4 Dedicated Gemini REST TTS Models
   const ttsModels = resolvePriorityModels(catalog.models, TTS_PATTERNS, TTS_STATIC, 4);
 
   const restRes = await callModelSequence(
@@ -504,7 +533,7 @@ async function synthesizeNaturalArabicTts(apiKey, catalog, rawText) {
       }
     }),
     extractAudioFromResponse,
-    7500
+    18000
   );
 
   return restRes;
